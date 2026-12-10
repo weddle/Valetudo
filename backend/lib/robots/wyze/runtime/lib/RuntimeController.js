@@ -283,6 +283,10 @@ class RuntimeController extends EventEmitter {
                 if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
                 message = buildDeleteSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
                 break;
+            case 'mappingPass':
+                nativeWrite = true;
+                message = {cmd: 'set_mode', type: 7, value: 1};
+                break;
             default:
                 if (typeof operation !== 'string' || !Object.hasOwn(operations, operation)) {
                     throw failure('ERR_RUNTIME_ACTION', 'Unsupported typed operation');

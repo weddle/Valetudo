@@ -21,6 +21,7 @@ const MapSegmentRenameCapability = require("../../core/capabilities/MapSegmentRe
 const MapSegmentEditCapability = require("../../core/capabilities/MapSegmentEditCapability");
 const PendingMapChangeHandlingCapability = require("../../core/capabilities/PendingMapChangeHandlingCapability");
 const MapResetCapability = require("../../core/capabilities/MapResetCapability");
+const MappingPassCapability = require("../../core/capabilities/MappingPassCapability");
 const QuirksCapability = require("../../core/capabilities/QuirksCapability");
 const Quirk = require("../../core/Quirk");
 const LinuxWifiScanCapability = require("../common/linuxCapabilities/LinuxWifiScanCapability");
@@ -250,6 +251,11 @@ class WyzeCombinedVirtualRestrictions extends CombinedVirtualRestrictionsCapabil
     }
 }
 
+class WyzeMappingPass extends MappingPassCapability {
+    constructor(robot, submit) { super({robot}); this.submit = submit; }
+    async startMapping() { await this.submit("mappingPass"); }
+}
+
 class WyzeMapReset extends MapResetCapability {
     constructor(robot, submit, readMaps) { super({robot}); this.submit = submit; this.readMaps = readMaps; }
     async reset() {
@@ -374,6 +380,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeCombinedVirtualRestrictions(this, this.#submit, getGrid));
             this.registerCapability(new WyzePendingMapChangeHandling(this, this.#submit, () => this.#controller.mapSnapshot()));
             this.registerCapability(new WyzeMapReset(this, this.#submit, () => this.#controller.mapSnapshot()));
+            this.registerCapability(new WyzeMappingPass(this, this.#submit));
             this.registerCapability(new QuirksCapability({
                 robot: this,
                 quirks: [new WyzeActiveMapQuirk(this.#submit, () => this.#controller.mapSnapshot())]
