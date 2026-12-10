@@ -20,6 +20,7 @@ class WyzeWVCR200SValetudoRobot extends WyzeValetudoRobot {
 
         const transport = new RobotAppTransport({
             socketPath,
+            connectTimeoutMs: 20_000,
             allowNativeWrites: true,
             allowNativeBookingEdits: true,
             allowNativeBookingReconciliation: true,

@@ -400,13 +400,17 @@ class WyzeValetudoRobot extends ValetudoRobot {
         this.#controller.on("error", this.#errorListener);
         this.#controller.on("connection", this.#connectionListener);
         this.parseAndUpdateState(this.#controller.snapshot());
-        try {
-            await this.#controller.connect();
-        } catch {
-            this.parseAndUpdateState();
-            Logger.warn("Wyze controller initial connect failed; retrying in 5s");
-            this.#scheduleReconnect();
-        }
+        // Defer connect past synchronous WebServer/OpenAPI initialization so connectTimeoutMs isn't consumed by event-loop startup.
+        setImmediate(async () => {
+            if (this.#closed) return;
+            try {
+                await this.#controller.connect();
+            } catch {
+                this.parseAndUpdateState();
+                Logger.warn("Wyze controller initial connect failed; retrying in 5s");
+                this.#scheduleReconnect();
+            }
+        });
     }
 
     async shutdown() {
