@@ -92,6 +92,10 @@ function permittedCommand(message, allowNativeWrites, bookingPolicy) {
     if (message.cmd === 'save_map') {
         return allowNativeWrites && (message.is_save === 0 || message.is_save === 1) && typeof message.uuid === 'string';
     }
+    if (message.cmd === 'set_current_map_id') {
+        return allowNativeWrites && exact('cmd', 'map_id', 'uuid') &&
+            requestMapId(message.map_id) && typeof message.uuid === 'string' && message.uuid.length > 0;
+    }
     if (message.cmd !== 'set_mode') return false;
     // Scope: global vacuum start/resume, pause, end, and return to dock.
     // See research/architecture/robotapp/local-client-contract.md §2.

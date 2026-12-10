@@ -20,6 +20,8 @@ const ZoneCleaningCapability = require("../../core/capabilities/ZoneCleaningCapa
 const MapSegmentRenameCapability = require("../../core/capabilities/MapSegmentRenameCapability");
 const MapSegmentEditCapability = require("../../core/capabilities/MapSegmentEditCapability");
 const PendingMapChangeHandlingCapability = require("../../core/capabilities/PendingMapChangeHandlingCapability");
+const QuirksCapability = require("../../core/capabilities/QuirksCapability");
+const Quirk = require("../../core/Quirk");
 const LinuxWifiScanCapability = require("../common/linuxCapabilities/LinuxWifiScanCapability");
 const WyzeWifiConfigurationCapability = require("./WyzeWifiConfigurationCapability");
 const ValetudoConsumable = require("../../entities/core/ValetudoConsumable");
@@ -263,6 +265,49 @@ class WyzePendingMapChangeHandling extends PendingMapChangeHandlingCapability {
     }
 }
 
+class WyzeActiveMapQuirk extends Quirk {
+    constructor(submit, readMaps) {
+        super({
+            id: "active_saved_map",
+            title: "Active Saved Map",
+            description: "Switch between saved floor maps stored on the robot.",
+            options: ["none"],
+            getter: async () => {
+                const inv = readMaps()?.inventory;
+                const maps = (inv?.maps ?? []).filter(m => m.addressable);
+                if (!maps.length) return "none";
+                const current = maps.find(m => m.id === inv.reportedCurrentId) ?? maps[0];
+                return `${current.name || "Map"} (${current.id})`;
+            },
+            setter: async value => {
+                const match = /\((\d+)\)$/.exec(String(value));
+                if (!match) throw new Error("Invalid saved map selection");
+                const mapId = Number(match[1]);
+                const maps = (readMaps()?.inventory?.maps ?? []).filter(m => m.addressable);
+                if (!maps.some(m => m.id === mapId)) throw new Error("Selected map ID is not in saved map inventory");
+                await submit("selectSavedMap", {mapId});
+            }
+        });
+        this.#submit = submit;
+        this.#readMaps = readMaps;
+    }
+    #submit;
+    #readMaps;
+    async serialize() {
+        let inv = this.#readMaps()?.inventory;
+        if (!inv?.maps?.length) {
+            try {
+                await this.#submit("getSavedMaps");
+                await new Promise(r => setTimeout(r, 500));
+            } catch { /* best-effort inventory refresh */ }
+            inv = this.#readMaps()?.inventory;
+        }
+        const maps = (inv?.maps ?? []).filter(m => m.addressable);
+        this.options = maps.length ? maps.map(m => `${m.name || "Map"} (${m.id})`) : ["none"];
+        return super.serialize();
+    }
+}
+
 class WyzeValetudoRobot extends ValetudoRobot {
     #controller;
     #started = false;
@@ -317,6 +362,10 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeMapSegmentEdit(this, this.#submit, getGrid));
             this.registerCapability(new WyzeCombinedVirtualRestrictions(this, this.#submit, getGrid));
             this.registerCapability(new WyzePendingMapChangeHandling(this, this.#submit, () => this.#controller.mapSnapshot()));
+            this.registerCapability(new QuirksCapability({
+                robot: this,
+                quirks: [new WyzeActiveMapQuirk(this.#submit, () => this.#controller.mapSnapshot())]
+            }));
             this.registerCapability(new LinuxWifiScanCapability({robot: this, networkInterface: "wlan0"}));
             this.registerCapability(new WyzeWifiConfigurationCapability({robot: this, networkInterface: "wlan0", testRollback: !wifiPersist, testRollbackSeconds: 90}));
         }

@@ -6,7 +6,7 @@ const { performance } = require('node:perf_hooks');
 const { buildPreferenceRead, buildPreferenceWrite, reducePreference } = require('../features/cleaning');
 const { buildMaintenanceCommand, createMaintenanceReports, operations } = require('../features/maintenance/index.cjs');
 const { MapObservations, prepareMapOperation, exact, requestMapId } = require('../features/maps/index.cjs');
-const { renameRoom: buildRenameRoom, mergeRooms: buildMergeRooms, splitRoom: buildSplitRoom, decideWaitingMap: buildDecideWaitingMap } = require('../features/maps/wire.cjs');
+const { renameRoom: buildRenameRoom, mergeRooms: buildMergeRooms, splitRoom: buildSplitRoom, decideWaitingMap: buildDecideWaitingMap, selectSavedMap: buildSelectSavedMap } = require('../features/maps/wire.cjs');
 const { savedGrid, worldToDisplay } = require('../features/maps/saved-grid-projection.cjs');
 const { stockMapMatchesSaved } = require('../features/maps/stock-map-stream.cjs');
 const { CURRENT_POSITION_COMMAND } = require('../features/maps/current-position.cjs');
@@ -273,6 +273,11 @@ class RuntimeController extends EventEmitter {
                 nativeWrite = true;
                 message = buildDecideWaitingMap(params?.action, randomUUID().replace(/-/g, '').slice(0, 16));
                 break;
+            case 'selectSavedMap':
+                nativeWrite = true;
+                if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
+                message = buildSelectSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
+                break;
             default:
                 if (typeof operation !== 'string' || !Object.hasOwn(operations, operation)) {
                     throw failure('ERR_RUNTIME_ACTION', 'Unsupported typed operation');
@@ -316,6 +321,16 @@ class RuntimeController extends EventEmitter {
         const receipt = Object.freeze({status: 'sent-unconfirmed', operation});
         if (nativeWrite) {
             this.emit('command', receipt);
+            if (operation === 'selectSavedMap') {
+                s.trackingMapId = params.mapId;
+                s.stockPreviewRevision = undefined;
+                s.stockInventoryRequested = false;
+                setTimeout(() => {
+                    if (this.#session === s && s.phase === 'connected' && !s.busy) {
+                        void this.submit('getSavedMaps').catch(() => {});
+                    }
+                }, 500).unref();
+            }
             const followUp = operation === 'writeFan' ? 'readFan' :
                 operation === 'writeCarpet' ? 'readCarpet' :
                 operation === 'resetConsumable' ? 'readConsumables' :
