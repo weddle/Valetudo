@@ -21,7 +21,8 @@ function wpaCli(iface, args) {
 }
 
 function isApMode() {
-    if (fs.existsSync("/tmp/wifi_ap_config") || fs.existsSync("/tmp/wifi_ap_mode")) return true;
+    // Detect AP setup mode strictly via running hostapd: wifiManager creates /tmp/wifi_ap_config
+    // in normal station mode for wyzeIOTserver (which is stubbed out), so marker files false-positive.
     try {
         const res = spawnSync("/bin/sh", ["-c", "ps | grep -q '[h]ostapd'"], {timeout: 2000});
         return res.status === 0;
