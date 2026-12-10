@@ -20,6 +20,7 @@ const ZoneCleaningCapability = require("../../core/capabilities/ZoneCleaningCapa
 const MapSegmentRenameCapability = require("../../core/capabilities/MapSegmentRenameCapability");
 const MapSegmentEditCapability = require("../../core/capabilities/MapSegmentEditCapability");
 const PendingMapChangeHandlingCapability = require("../../core/capabilities/PendingMapChangeHandlingCapability");
+const MapResetCapability = require("../../core/capabilities/MapResetCapability");
 const QuirksCapability = require("../../core/capabilities/QuirksCapability");
 const Quirk = require("../../core/Quirk");
 const LinuxWifiScanCapability = require("../common/linuxCapabilities/LinuxWifiScanCapability");
@@ -249,6 +250,16 @@ class WyzeCombinedVirtualRestrictions extends CombinedVirtualRestrictionsCapabil
     }
 }
 
+class WyzeMapReset extends MapResetCapability {
+    constructor(robot, submit, readMaps) { super({robot}); this.submit = submit; this.readMaps = readMaps; }
+    async reset() {
+        const mapId = this.readMaps()?.inventory?.reportedCurrentId;
+        if (!Number.isInteger(mapId) || mapId <= 0) throw new Error("No active saved map to reset");
+        await this.submit("deleteSavedMap", {mapId});
+        this.robot.clearValetudoMap();
+    }
+}
+
 class WyzePendingMapChangeHandling extends PendingMapChangeHandlingCapability {
     constructor(robot, submit, readMaps) { super({robot}); this.submit = submit; this.readMaps = readMaps; }
     async hasPendingChange() {
@@ -362,6 +373,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeMapSegmentEdit(this, this.#submit, getGrid));
             this.registerCapability(new WyzeCombinedVirtualRestrictions(this, this.#submit, getGrid));
             this.registerCapability(new WyzePendingMapChangeHandling(this, this.#submit, () => this.#controller.mapSnapshot()));
+            this.registerCapability(new WyzeMapReset(this, this.#submit, () => this.#controller.mapSnapshot()));
             this.registerCapability(new QuirksCapability({
                 robot: this,
                 quirks: [new WyzeActiveMapQuirk(this.#submit, () => this.#controller.mapSnapshot())]

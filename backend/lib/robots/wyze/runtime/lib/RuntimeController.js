@@ -6,7 +6,7 @@ const { performance } = require('node:perf_hooks');
 const { buildPreferenceRead, buildPreferenceWrite, reducePreference } = require('../features/cleaning');
 const { buildMaintenanceCommand, createMaintenanceReports, operations } = require('../features/maintenance/index.cjs');
 const { MapObservations, prepareMapOperation, exact, requestMapId } = require('../features/maps/index.cjs');
-const { renameRoom: buildRenameRoom, mergeRooms: buildMergeRooms, splitRoom: buildSplitRoom, decideWaitingMap: buildDecideWaitingMap, selectSavedMap: buildSelectSavedMap } = require('../features/maps/wire.cjs');
+const { renameRoom: buildRenameRoom, mergeRooms: buildMergeRooms, splitRoom: buildSplitRoom, decideWaitingMap: buildDecideWaitingMap, selectSavedMap: buildSelectSavedMap, deleteSavedMap: buildDeleteSavedMap } = require('../features/maps/wire.cjs');
 const { savedGrid, worldToDisplay } = require('../features/maps/saved-grid-projection.cjs');
 const { stockMapMatchesSaved } = require('../features/maps/stock-map-stream.cjs');
 const { CURRENT_POSITION_COMMAND } = require('../features/maps/current-position.cjs');
@@ -278,6 +278,11 @@ class RuntimeController extends EventEmitter {
                 if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
                 message = buildSelectSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
                 break;
+            case 'deleteSavedMap':
+                nativeWrite = true;
+                if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
+                message = buildDeleteSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
+                break;
             default:
                 if (typeof operation !== 'string' || !Object.hasOwn(operations, operation)) {
                     throw failure('ERR_RUNTIME_ACTION', 'Unsupported typed operation');
@@ -321,8 +326,8 @@ class RuntimeController extends EventEmitter {
         const receipt = Object.freeze({status: 'sent-unconfirmed', operation});
         if (nativeWrite) {
             this.emit('command', receipt);
-            if (operation === 'selectSavedMap') {
-                s.trackingMapId = params.mapId;
+            if (operation === 'selectSavedMap' || operation === 'deleteSavedMap') {
+                s.trackingMapId = operation === 'selectSavedMap' ? params.mapId : undefined;
                 s.stockPreviewRevision = undefined;
                 s.stockInventoryRequested = false;
                 setTimeout(() => {

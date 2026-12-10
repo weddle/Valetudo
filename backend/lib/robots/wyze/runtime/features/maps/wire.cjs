@@ -69,6 +69,7 @@ function decodeMapReport({selector,payload} = {}) {
 const getSavedMaps = () => ({cmd:"get_all_map_id"});
 const inspectSavedMap = map => ({cmd:"get_specify_map", map_id:id(map)});
 const selectSavedMap = (map, requestId) => ({cmd:"set_current_map_id",map_id:id(map),uuid:uuid(requestId)});
+const deleteSavedMap = (map, requestId) => ({cmd:"delete_map",map_id:id(map),uuid:uuid(requestId)});
 // R 0x1df304 reads the full signed valueint and never consumes a UUID.
 // Offline codec only: the native handler also clears a waiting-map latch.
 function renameSavedMap(map, proposed) {
@@ -110,5 +111,5 @@ function clearRestrictions(requestId) {
     return {cmd:"set_virwall",VirwallCount:0,virwallList:[],uuid:uuid(requestId)};
 }
 
-module.exports = {clearRestrictions, decodeMapReport, getSavedMaps, inspectSavedMap, selectSavedMap, renameSavedMap, renameRoom, mergeRooms, splitRoom,
+module.exports = {clearRestrictions, decodeMapReport, getSavedMaps, inspectSavedMap, selectSavedMap, deleteSavedMap, renameSavedMap, renameRoom, mergeRooms, splitRoom,
     decideWaitingMap, replaceWaitingMap, requestMapId, roomId, record, exact, need, numberPoint, equalPoint, MAX_WALLS};
