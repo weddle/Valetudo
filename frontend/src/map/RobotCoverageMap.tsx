@@ -73,6 +73,7 @@ class RobotCoverageMap extends BaseMap<CleanupCoverageMapProps, CleanupCoverageM
         await this.mapLayerManager.draw(this.props.rawMap, this.props.paletteMode);
         this.drawableComponents.push(this.mapLayerManager.getCanvas());
 
+        const swathCm = this.props.rawMap.metaData?.wyzeObservation?.footprint?.swathCm;
         const coveragePathImage = await PathDrawer.drawPaths( {
             pathMapEntities: this.props.rawMap.entities.filter(e => {
                 return e.type === RawMapEntityType.Path;
@@ -81,7 +82,7 @@ class RobotCoverageMap extends BaseMap<CleanupCoverageMapProps, CleanupCoverageM
             mapHeight: this.props.rawMap.size.y,
             pixelSize: this.props.rawMap.pixelSize,
             paletteMode: this.props.paletteMode,
-            width: 5
+            width: swathCm ? swathCm / this.props.rawMap.pixelSize : 5
         });
 
         this.drawableComponents.push(coveragePathImage);

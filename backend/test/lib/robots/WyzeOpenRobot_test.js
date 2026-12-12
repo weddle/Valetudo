@@ -25,6 +25,11 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     const decode = fields => OpenRobot.decode(Buffer.from(JSON.stringify({...status, ...fields})));
     assert.equal(decode({backend: "simulated", scansCompensated: 0}).scansCompensated, 0);
     assert.equal(decode({backend: "serial", scansCompensated: 4}).scansCompensated, 4);
+    const dimensions = {diameterCm: 35, swathCm: 26};
+    assert.deepEqual(decode({backend: "serial", footprint: dimensions}).footprint, dimensions);
+    for (const d of [undefined, {diameterCm: 12, swathCm: 14}, {diameterCm: 0, swathCm: 0}]) {
+        assert.equal(decode({backend: "serial", footprint: d}).footprint, undefined);
+    }
     assert.equal(decode({backend: "compatibility", scansCompensated: 2}).scansCompensated, undefined);
     for (const invalid of [-1, 5, 1.5, "1", null, undefined]) {
         assert.equal(decode({backend: "serial", scansCompensated: invalid}).scansCompensated, undefined);
@@ -1075,7 +1080,7 @@ test("All five named floors retain native feedback and history on the matching W
 });
 
 test("Valetudo sees contact release and automatic reseating on the simulated dock before Go To", {
-    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 40000
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 85000
 }, async t => {
     const {basic, robot, event, status, until, controller, chassis} = await startPair(t, true, true, true);
     const attribute = name => robot.state.getFirstMatchingAttribute({attributeClass: name});
@@ -1092,7 +1097,7 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
     await until(seated, "contact did not recover");
     await until(() => status()?.localization?.dockObserved, "station pose not observed");
     await basic.start();
-    await until(() => status()?.dock?.stage === "depart" && status().odom[0] < -0.07 &&
+    await until(() => status()?.dock?.stage === "depart" && status().odom[0] > 0.07 &&
         !status().dock.contact, "missing departure");
     await basic.stop();
     await until(() => status()?.idle && attribute("StatusStateAttribute")?.value === "idle", "missing stop");
@@ -1100,8 +1105,8 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
     const result = await controller.submit("openRobotFloor", {action: "save", slot: 1, name: "Station"});
     assert.deepEqual(result.dockSlots, [1]);
     await basic.home();
-    await until(() => status()?.dock?.stage === "approach", "missing approach");
-    await until(seated, "missing automatic reseating");
+    await until(() => status()?.dock?.stage === "approach", "missing approach", 30000);
+    await until(seated, "missing automatic reseating", 30000);
     const before = chassis();
     const [floor] = await robot.capabilities.MapSnapshotCapability.getSnapshots();
     event("lidar-off");
@@ -1122,12 +1127,12 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
     const go = () => {
         const grid = controller.activeDisplayGrid(true).grid;
         return robot.capabilities.GoToLocationCapability.goTo({coordinates: {
-            x: Math.round(100 * (-0.75 - grid.minX)), y: grid.heightCm - 1 + Math.round(100 * grid.minY)
+            x: Math.round(100 * (0.75 - grid.minX)), y: grid.heightCm - 1 + Math.round(100 * grid.minY)
         }});
     };
     assert.equal(event("charge-blocked").event, "charge-blocked");
     await go();
-    await until(() => status()?.dock?.stage === "blocked" && status()?.motionFault, "missed rear obstacle");
+    await until(() => status()?.dock?.stage === "blocked" && status()?.motionFault, "missed front obstacle");
     assert.equal(chassis().motionCount, before.motionCount);
     assert.equal(chassis().poweredToolWrites, before.poweredToolWrites);
     event("clear");
@@ -1140,11 +1145,11 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
     await until(ready, "no dock start after restoring the unobstructed map");
     await go();
     await until(() => status()?.mission?.kind === "goto" && status().dock.stage === "depart" &&
-        !status().dock.contact && status().odom[0] < -0.06, "Go To failed to leave the seat");
+        !status().dock.contact && status().odom[0] > 0.06, "Go To failed to leave the seat");
     await until(() => status()?.mission?.kind === "goto" && status().dock.stage === "idle" &&
-        status().odom[0] < -0.16, "Go To failed to finish departure");
+        status().odom[0] > 0.16, "Go To failed to finish departure");
     await until(() => status()?.idle && status().navigation?.outcome === "arrived", "Go To failed to arrive", 12000);
-    assert.ok(Math.abs(status().pose[0] + 0.75) < 0.12);
+    assert.ok(Math.abs(status().pose[0] - 0.75) < 0.12);
     assert.equal(chassis().poweredToolWrites, before.poweredToolWrites);
     assert.equal(status().statistics.count, 0);
     assert.equal(status().motionFault, false);

@@ -336,13 +336,13 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         data.recoveryRequired && "Motion blocked · Reload a saved floor or start a blank map",
         !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
         !data.liftDetected && data.cliffOrDrop && (data.hazardActive === true ? "Cliff or wheel drop detected · Check the robot" :
-            data.hazardActive === false ? "Cliff or wheel drop cleared · Check position before restarting" :
+            data.hazardActive === false ? "Sensors clear · Cliff or wheel drop stop still latched · Check position before restarting" :
                 "Cliff or wheel drop latched"),
         data.bumper && "Bumper pressed",
         dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
         dock?.stage === "blocked" && (job?.kind === "goto" ?
-            "Departure interrupted. Press Stop and check the robot and the space behind it before choosing a new destination." :
-            "Check the dock contacts and space behind the robot before retrying"),
+            "Departure interrupted. Press Stop and check the robot and the space in front of it before choosing a new destination." :
+            "Check the dock contacts and space in front of the robot before retrying"),
         data.motionFault && !data.wheelFault && !data.routeFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
         !data.frontFresh && !data.idle && "Front scan unavailable"

@@ -336,6 +336,11 @@ function decode(payload, extended = false) {
 
     const {main_brush, side_brush, filter} = r.usageMinutes;
     const native = ["serial", "simulated"].includes(r.backend);
+    const diameter = r.footprint?.diameterCm;
+    const swath = r.footprint?.swathCm;
+    const footprint = native && Number.isFinite(diameter) && diameter > 0 && diameter <= 100 &&
+        Number.isFinite(swath) && swath > 0 && swath <= diameter &&
+        Object.freeze({diameterCm: diameter, swathCm: swath});
     const floors = catalog(r.floors, native);
     const job = mission(r.mission);
     const mapping = native && r.idle === false && job?.kind === "explore" && exploration(r.exploration);
@@ -398,6 +403,7 @@ function decode(payload, extended = false) {
         ...(r.backend ? {backend: r.backend} : {}),
         ...(floors && typeof r.idle === "boolean" && typeof r.localizing === "boolean" ?
             {floors: floors, idle: r.idle, localizing: r.localizing} : {}),
+        ...(footprint ? {footprint: footprint} : {}),
         armed: r.armed,
         telemetryFresh: r.telemetryFresh,
         frontFresh: r.frontFresh,
@@ -420,7 +426,7 @@ function decode(payload, extended = false) {
 // Only fields consumed by the standard state and map projections. Ticket
 // rotation, odometry, timers and cleaning progress do not change these.
 function observationKey(r) {
-    return r && JSON.stringify([r.backend, r.telemetryFresh, r.mission?.kind, r.mission?.paused,
+    return r && JSON.stringify([r.backend, r.footprint, r.telemetryFresh, r.mission?.kind, r.mission?.paused,
         r.dock?.contact, r.dock?.stage, r.dustbinInstalled, r.cliffOrDrop, r.hazardActive, r.battery?.level,
         r.recoveryRequired, r.liftDetected, r.wheelFault, r.routeFault, r.motionFault, r.navigation?.target, !!r.spot?.center]);
 }

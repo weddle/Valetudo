@@ -83,6 +83,9 @@ export enum RawMapEntityType {
 }
 
 export interface RawMapDataMetaData {
+    wyzeObservation?: {
+        footprint?: {diameterCm: number; swathCm: number};
+    };
     version: number;
     nonce: string;
 }

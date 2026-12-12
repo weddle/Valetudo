@@ -11,17 +11,16 @@ class RobotPositionMapStructure extends MapStructure {
 
     private readonly angle: number;
 
-    constructor(x0 : number ,y0 : number, angle: number) {
+    constructor(x0 : number ,y0 : number, angle: number, private readonly diameterCm?: number) {
         super(x0, y0);
 
         this.angle = angle;
     }
 
-    draw(ctxWrapper: Canvas2DContextTrackingWrapper, transformationMatrixToScreenSpace: DOMMatrixInit, scaleFactor: number): void {
-        const scaledSize = {
-            width: considerHiDPI(img.width) / (considerHiDPI(4.5) / scaleFactor),
-            height: considerHiDPI(img.height) / (considerHiDPI(4.5) / scaleFactor)
-        };
+    draw(ctxWrapper: Canvas2DContextTrackingWrapper, transformationMatrixToScreenSpace: DOMMatrixInit, scaleFactor: number, pixelSize: number): void {
+        const size = this.diameterCm ? this.diameterCm / pixelSize * scaleFactor :
+            considerHiDPI(img.width) / (considerHiDPI(4.5) / scaleFactor);
+        const scaledSize = {width: size, height: size};
 
         if (scaledSize.width < 1 || scaledSize.height < 1) {
             return;

@@ -799,7 +799,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             savedCurrentDisplay.constructorOptions.entities : [];
         const pose = saved || native ? reportedPose : undefined;
         const trail = saved || native ? reportedTrail : undefined;
-        const navigation = native && this.#localRuntime && this.#controller.openRobotSnapshot?.()?.navigation;
+        const runtime = native && this.#localRuntime ? this.#controller.openRobotSnapshot?.() : undefined;
+        const navigation = runtime?.navigation;
         let target;
         if (navigation?.target) {
             try {
@@ -812,6 +813,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
             }
         }
         const mapMetadata = incoming ? {...observationMeta(observedMap),
+            ...(runtime?.footprint ? {footprint: runtime.footprint} : {}),
             ...(saved ? {grade: "saved-snapshot", provenance: "saved-current", correlation: observedMap.correlation,
                 sequence: observedMap.sequence, orientation: incoming.orientation, physicalOrientation: "unverified"} :
                 {grade: "passive", identity: observedMap.identity, coverage: native ? incoming.coverage : undefined}), mapId: observedMap.mapId,

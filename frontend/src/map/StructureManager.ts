@@ -55,7 +55,7 @@ class StructureManager {
 
     updateMapStructuresFromMapData(rawMap: RawMapData): void {
         this.mapStructures = [
-            ...this.buildMapStructuresFromEntityMapData(rawMap.entities),
+            ...this.buildMapStructuresFromEntityMapData(rawMap.entities, rawMap.metaData?.wyzeObservation?.footprint?.diameterCm),
             ...this.buildMapStructuresFromLayerMapData(rawMap.layers)
         ];
 
@@ -64,21 +64,25 @@ class StructureManager {
         });
     }
 
-    private buildMapStructuresFromEntityMapData(entities: Array<RawMapEntity>): Array<MapStructure> {
+    private buildMapStructuresFromEntityMapData(entities: Array<RawMapEntity>, diameterCm?: number): Array<MapStructure> {
         const mapStructures: Array<MapStructure> = [];
+        // Entity positions are in centimetres, even on fractional-centimetre rasters.
+        const marker = (x: number, y: number) => diameterCm ?
+            {x: x / this.pixelSize, y: y / this.pixelSize} :
+            this.convertCMCoordinatesToPixelSpace({x: x, y: y});
 
         entities.forEach(e => {
             switch (e.type) {
                 case RawMapEntityType.RobotPosition: {
-                    const p0 = this.convertCMCoordinatesToPixelSpace({x: e.points[0], y: e.points[1]});
+                    const p0 = marker(e.points[0], e.points[1]);
 
-                    mapStructures.push(new RobotPositionMapStructure(p0.x, p0.y, e.metaData.angle ?? 0));
+                    mapStructures.push(new RobotPositionMapStructure(p0.x, p0.y, e.metaData.angle ?? 0, diameterCm));
                     break;
                 }
                 case RawMapEntityType.ChargerLocation: {
-                    const p0 = this.convertCMCoordinatesToPixelSpace({x: e.points[0], y: e.points[1]});
+                    const p0 = marker(e.points[0], e.points[1]);
 
-                    mapStructures.push(new ChargerLocationMapStructure(p0.x, p0.y));
+                    mapStructures.push(new ChargerLocationMapStructure(p0.x, p0.y, diameterCm));
                     break;
                 }
                 case RawMapEntityType.GoToTarget: {

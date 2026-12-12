@@ -9,18 +9,17 @@ img.src = chargerIconSVG;
 class ChargerLocationMapStructure extends MapStructure {
     public static readonly TYPE = "ChargerLocationMapStructure";
 
-    constructor(x0: number, y0: number) {
+    constructor(x0: number, y0: number, private readonly diameterCm?: number) {
         super(x0, y0);
     }
 
-    draw(ctxWrapper: Canvas2DContextTrackingWrapper, transformationMatrixToScreenSpace: DOMMatrixInit, scaleFactor: number): void {
+    draw(ctxWrapper: Canvas2DContextTrackingWrapper, transformationMatrixToScreenSpace: DOMMatrixInit, scaleFactor: number, pixelSize: number): void {
         const ctx = ctxWrapper.getContext();
         const p0 = new DOMPoint(this.x0, this.y0).matrixTransform(transformationMatrixToScreenSpace);
 
-        const scaledSize = {
-            width: considerHiDPI(img.width) / (considerHiDPI(4.5) / scaleFactor),
-            height: considerHiDPI(img.height) / (considerHiDPI(4.5) / scaleFactor)
-        };
+        const size = this.diameterCm ? this.diameterCm / pixelSize * scaleFactor :
+            considerHiDPI(img.width) / (considerHiDPI(4.5) / scaleFactor);
+        const scaledSize = {width: size, height: size};
 
         ctx.drawImage(
             this.getOptimizedImage(img, scaledSize.width, scaledSize.height),
