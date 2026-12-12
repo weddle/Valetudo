@@ -333,6 +333,17 @@ class RuntimeController extends EventEmitter {
                 if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
                 message = buildDeleteSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
                 break;
+            case 'openRobotAudio': {
+                nativeWrite = true;
+                if (params !== undefined) throw new TypeError('Locate takes no parameters');
+                const audio = this.openRobotSnapshot()?.audio;
+                if (!audio) throw failure('ERR_RUNTIME_UNAVAILABLE', 'Local speaker control unavailable');
+                if (s.waiters.has(operation) || audio.result === 'pending') {
+                    throw failure('ERR_RUNTIME_BUSY', 'Speaker already in use');
+                }
+                message = {cmd: 'open_robot_locate', request: {requestId: randomUUID().replace(/-/g, '')}};
+                break;
+            }
             case 'openRobotTimer': {
                 nativeWrite = true;
                 const current = this.openRobotSnapshot();
@@ -396,6 +407,15 @@ class RuntimeController extends EventEmitter {
         }
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
         if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) this.#checkMotion(false);
+        if (operation === 'openRobotAudio') {
+            if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
+            const ack = await this.#read(s, message, operation, 7000);
+            if (!['played', 'simulated'].includes(ack.result)) {
+                throw failure('ERR_RUNTIME_AUDIO', ack.result === 'muted' ?
+                    'Speaker muted during quiet hours' : 'Robot speaker ' + ack.result);
+            }
+            return ack;
+        }
         if (operation === 'openRobotTimer') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             return this.#read(s, message, operation);
@@ -683,6 +703,10 @@ class RuntimeController extends EventEmitter {
             const report = OpenRobot.decode(frame.payload);
             // A stale connection must never fall back to generic timer starts.
             if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
+            const speaker = s.waiters.get('openRobotAudio');
+            if (speaker && report?.audio?.requestId === speaker.requestId && report.audio.result !== 'pending') {
+                speaker.observation.resolve(report.audio);
+            }
             const timer = s.waiters.get('openRobotTimer');
             if (timer && report?.timer?.requestId === timer.requestId) {
                 timer.observation.resolve(report.timer);

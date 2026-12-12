@@ -29,6 +29,17 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
+    const id = "a".repeat(32);
+    const audio = {requestId: id, result: "simulated"};
+    assert.deepEqual(decode({backend: "simulated", audio: audio}).audio, audio);
+    assert.equal(decode({backend: "serial", audio: audio}).audio, undefined);
+    assert.equal(decode({backend: "compatibility", audio: {...audio, result: "played"}}).audio, undefined);
+    for (const fields of [{result: "played"}, {result: "idle"}, {requestId: null}, {requestId: "xyz"}]) {
+        assert.equal(decode({backend: "simulated", audio: {...audio, ...fields}}).audio, undefined);
+    }
+    assert.equal(OpenRobot.validLocate({requestId: id}), true);
+    assert.equal(OpenRobot.validLocate({requestId: id, player: "player"}), false);
+    assert.equal(OpenRobot.validLocate({requestId: "@"}), false);
     const run = {kind: "zones", started: null, outcome: "covered", toolMs: 2319, areaCm2: 120};
     const totals = {storage: "memory", count: 1, toolMs: 2319, areaCm2: 120, recent: [run]};
     const history = {backend: "serial", statistics: totals};
@@ -393,6 +404,34 @@ test("midnight quiet hours require an explicit Open Robot capability", () => {
     assert.equal(isMaintenanceCommand({...command, end_time: 0}, {allowNativeWrites: true}), false);
 });
 
+test("Locate and speaker test share local playback, wait for completion and respect quiet hours", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+}, async t => {
+    const {robot, controller, status, until} = await startPair(t);
+    const locate = robot.capabilities.LocateCapability;
+    const speaker = robot.capabilities.SpeakerTestCapability;
+    const dnd = robot.capabilities.DoNotDisturbCapability;
+    assert.equal(status().audio.result, "idle");
+    await assert.rejects(controller.submit("openRobotAudio", {file: "invalid"}), /no parameters/);
+    const playing = locate.locate();
+    await assert.rejects(speaker.playTestSound(), /already in use/);
+    await playing;
+    const first = status().audio;
+    assert.equal(first.result, "simulated");
+    await speaker.playTestSound();
+    assert.equal(status().audio.result, "simulated");
+    assert.notEqual(status().audio.requestId, first.requestId);
+    const time = minute => ({hour: Math.floor(minute / 60) % 24, minute: minute % 60});
+    const now = status().settings.localMinute;
+    await dnd.setDndConfiguration({enabled: true, start: time(now + 1430), end: time(now + 10)});
+    await until(() => status()?.settings?.quietActive, "quiet hours inactive");
+    await assert.rejects(locate.locate(), /muted during quiet hours/);
+    assert.equal(status().audio.result, "muted");
+    await assert.rejects(speaker.playTestSound(), /muted during quiet hours/);
+    await controller.close();
+    await assert.rejects(locate.locate(), /unavailable/);
+});
+
 test("Valetudo confirms native quiet hours and fan settings with local storage", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
 }, async t => {
@@ -727,13 +766,17 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     assert.equal((await api("robot")).implementation, model);
     const capabilities = await api("robot/capabilities");
     for (const name of ["BasicControl", "FanSpeedControl", "MappingPass", "MapSegmentation", "ZoneCleaning",
-        "CombinedVirtualRestrictions", "DoNotDisturb", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
+        "CombinedVirtualRestrictions", "DoNotDisturb", "Locate", "SpeakerTest", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
         assert.ok(capabilities.includes(name + "Capability"), "missing " + name);
     }
     const first = await untilStatus(s => s.idle && s.backend === "simulated");
     assert.deepEqual(first.floors.slots, {});
     const caps = "robot/capabilities/";
     const basic = action => api(caps + "BasicControlCapability", {action: action});
+    await api(caps + "LocateCapability", {action: "locate"});
+    const located = await untilStatus(s => s.audio?.result === "simulated");
+    await api(caps + "SpeakerTestCapability", {action: "play_test_sound"});
+    await untilStatus(s => s.audio?.result === "simulated" && s.audio.requestId !== located.audio.requestId);
     const dnd = {enabled: true, start: {hour: 0, minute: 0}, end: {hour: 7, minute: 0}};
     await api(caps + "DoNotDisturbCapability", dnd);
     const confirmed = await api(caps + "DoNotDisturbCapability");

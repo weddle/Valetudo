@@ -174,11 +174,21 @@ function playLocateCue() {
 }
 
 class WyzeLocate extends LocateCapability {
-    async locate() { await playLocateCue(); }
+    constructor(robot, play) {
+        super({robot});
+        this.play = play;
+    }
+
+    async locate() { await this.play(); }
 }
 
 class WyzeSpeakerTest extends SpeakerTestCapability {
-    async playTestSound() { await playLocateCue(); }
+    constructor(robot, play) {
+        super({robot});
+        this.play = play;
+    }
+
+    async playTestSound() { await this.play(); }
 }
 
 function nativeRoomId(segment) {
@@ -423,8 +433,10 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeCarpetMode(this, this.#submit, () => this.#controller.preferenceSnapshot()));
             this.registerCapability(new WyzeConsumableMonitoring(this, this.#submit, () => this.#controller.maintenanceSnapshot(),
                 () => this.#controller.openRobotSnapshot?.()));
-            this.registerCapability(new WyzeLocate({robot: this}));
-            this.registerCapability(new WyzeSpeakerTest({robot: this}));
+            const play = () => this.#localRuntime || this.#controller.nativeRuntime ?
+                this.#submit("openRobotAudio", undefined) : playLocateCue();
+            this.registerCapability(new WyzeLocate(this, play));
+            this.registerCapability(new WyzeSpeakerTest(this, play));
             this.registerCapability(new WyzeMapSegmentation(this, this.#submit));
             this.registerCapability(new WyzeZoneCleaning(this, this.#submit, getGrid));
             this.registerCapability(new WyzeMapSegmentRename(this, this.#submit, getGrid));

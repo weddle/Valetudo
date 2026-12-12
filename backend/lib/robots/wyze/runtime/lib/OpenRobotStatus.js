@@ -21,6 +21,20 @@ function validRequestId(value) {
     return typeof value === "string" && /^[a-f0-9]{32}$/u.test(value);
 }
 
+function validLocate(request) {
+    return validRequestId(request?.requestId) && Object.keys(request).length === 1;
+}
+
+function audioStatus(value, backend) {
+    if (value?.result === "idle" && value.requestId === null) {
+        return Object.freeze({requestId: null, result: "idle"});
+    }
+    if (validRequestId(value?.requestId) &&
+        ["pending", "busy", "muted", "unavailable", "failed", backend === "serial" ? "played" : "simulated"].includes(value.result)) {
+        return Object.freeze({requestId: value.requestId, result: value.result});
+    }
+}
+
 function validRequest(request) {
     if (!request || typeof request !== "object" || Array.isArray(request) ||
         !validRequestId(request.requestId) ||
@@ -174,6 +188,7 @@ function decode(payload) {
     const totals = native && statistics(r.statistics);
     const dock = r.telemetryFresh && docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
+    const audio = native && audioStatus(r.audio, r.backend);
     const timer = native && Timer.decode(r.timer);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
@@ -188,6 +203,7 @@ function decode(payload) {
         ...(battery ? {battery: battery} : {}),
         ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
             {dustbinInstalled: r.dustbinInstalled} : {}),
+        ...(audio ? {audio: audio} : {}),
         ...(timer ? {timer: timer} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
@@ -224,4 +240,4 @@ function current(session, now) {
     return {stale: false, ...session.openRobot.report};
 }
 
-module.exports = {validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};
+module.exports = {validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};

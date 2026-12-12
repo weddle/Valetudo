@@ -28,6 +28,11 @@ const routeWarnings = {
     frontBlocked: "Insufficient clearance ahead · Check the path and front sensor"
 };
 
+const speakerStatus = {
+    idle: "No cue requested", pending: "Playing cue", played: "Player finished", simulated: "Simulated cue",
+    busy: "Speaker busy", muted: "Muted by quiet hours", unavailable: "Player or cue missing", failed: "Playback failed"
+};
+
 const dockStages = {
     depart: "Leaving dock", blocked: "Departure blocked",
     idle: "Idle", transit: "Navigating to dock", align: "Searching for dock signal",
@@ -44,6 +49,7 @@ type Report = null | {stale: true} | {
     routeFault?: keyof typeof routeWarnings;
     currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
+    audio?: {result: keyof typeof speakerStatus};
     settings?: {
         storage: "memory" | "saved" | "pending" | "error";
         fan: string;
@@ -169,6 +175,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 </Typography>
                 {data.dustbinInstalled !== undefined && <Typography variant="body2">
                     Dustbin · {data.dustbinInstalled ? "Installed" : "Missing"}
+                </Typography>}
+                {data.audio && <Typography variant="body2">
+                    Locate and speaker test · {speakerStatus[data.audio.result]}
                 </Typography>}
                 {data.statistics && <Typography variant="body2">
                     Cleaning runs · {data.statistics.count}{data.statistics.storage === "memory" && " this session"}
