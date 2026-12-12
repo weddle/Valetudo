@@ -444,6 +444,11 @@ class RuntimeController extends EventEmitter {
                         throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'The saved floor has changed');
                     }
                 }
+                if (request.action === 'carpet' && (!current.carpet || !current.idle || current.localizing ||
+                    request.floorId !== current.timer?.floorId || request.slot !== current.timer?.slot ||
+                    !current.timer.rooms.length || !request.rooms.every(id => current.timer.rooms.includes(id)))) {
+                    throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Confirm the room layout and select the active saved floor');
+                }
                 const startup = current.floors.startup;
                 if (['pin', 'unpin'].includes(request.action) && !startup) {
                     throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Startup floor storage unavailable');

@@ -1141,6 +1141,50 @@ test("Native mapping reports observed floor and stops after inspecting an open r
     assert.deepEqual(stopped.velocity, [0, 0]);
 });
 
+test("Wyze Carpet Mode follows the confirmed floor and changes the simulated blower", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 30000
+}, async t => {
+    const {basic, robot, controller, chassis, status, until} = await startPair(t, true, true, true);
+    const caps = robot.capabilities;
+    await until(() => status()?.carpet?.enabled === false, "no native carpet report");
+    await caps.MappingPassCapability.startMapping();
+    await until(() => status()?.scans >= 6 && robot.state.map.layers.some(l => l.type === "segment"), "no map");
+    await basic.stop();
+    await until(() => status()?.idle, "not idle");
+    const [room] = await caps.MapSegmentationCapability.getSegments();
+    await caps.MapSegmentRenameCapability.renameSegment(room, "Study");
+    await until(() => robot.state.map.layers.some(l => l.metaData?.name === "Study"), "missing room");
+    const floor = params => controller.submit("openRobotFloor", params);
+    const save = {action: "save", slot: 1, name: "Main"};
+    assert.equal((await floor(save)).result, "ok");
+    const selection = {action: "carpet", slot: 1, floorId: status().timer.floorId, rooms: [Number(room.id)]};
+    await assert.rejects(floor({...selection, rooms: [10, 10]}), /Invalid floor/);
+    await assert.rejects(floor({...selection, rooms: [59]}), /room layout/);
+    await assert.rejects(floor({...selection, slot: 2}), /room layout/);
+    assert.equal((await floor(selection)).result, "ok");
+    assert.deepEqual(status().carpet.rooms, selection.rooms);
+    await caps.CarpetModeControlCapability.enable();
+    await until(() => status()?.carpet?.enabled === true, "no fan policy");
+    assert.deepEqual(chassis().tools, [0, 0, 0]);
+    assert.equal((await floor({action: "new", slot: 1})).result, "ok");
+    assert.deepEqual(status().carpet.rooms, []);
+    assert.equal((await floor({action: "restore", slot: 1})).result, "ok");
+    await until(() => status()?.timer?.ticket && status()?.carpet?.rooms[0] === Number(room.id), "selection not restored");
+    await basic.start();
+    await until(() => status()?.carpet?.boostRoom === Number(room.id) && chassis().tools[0] === 1650, "no boost");
+    await assert.rejects(floor(selection), /room layout/);
+    await caps.CarpetModeControlCapability.disable();
+    await until(() => status()?.carpet?.enabled === false && chassis().tools[0] === 1155, "no return to preset");
+    await basic.stop();
+    await until(() => status()?.idle, "not idle");
+    assert.equal((await floor({...selection, rooms: []})).result, "ok");
+    assert.deepEqual(status().carpet.rooms, []);
+    assert.equal((await floor(selection)).result, "ok");
+    assert.equal((await floor(save)).result, "ok");
+    assert.deepEqual(status().carpet.rooms, []);
+    await assert.rejects(floor(selection), /room layout/);
+});
+
 test("Wyze map edits survive restore and targeted missions resume on the isolated pair", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 35000
 }, async t => {

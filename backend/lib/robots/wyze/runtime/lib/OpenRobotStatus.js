@@ -41,8 +41,11 @@ function validRequest(request) {
     if (!request || typeof request !== "object" || Array.isArray(request) ||
         !validRequestId(request.requestId) ||
         !Number.isInteger(request.slot) || request.slot < 1 || request.slot > 5 ||
-        !["save", "restore", "rename", "delete", "new", "pin", "unpin"].includes(request.action)) {
+        !["save", "restore", "rename", "delete", "new", "pin", "unpin", "carpet"].includes(request.action)) {
         return false;
+    }
+    if (request.action === "carpet") {
+        return Object.keys(request).length === 5 && validRequestId(request.floorId) && Targets.validRooms(request.rooms);
     }
     if (request.action === "pin") {
         return Object.keys(request).length === 4 && validRequestId(request.floorId);
@@ -273,6 +276,9 @@ function decode(payload) {
     const spot = native && Navigation.decodeSpot(r.spot);
     const targets = native && Targets.decode(r.targets);
     const timer = native && Timer.decode(r.timer);
+    const carpet = timer && typeof r.carpet?.enabled === "boolean" && Targets.validRooms(r.carpet.rooms) &&
+        r.carpet.rooms.every(id => timer.rooms.includes(id)) &&
+        (r.carpet.boostRoom === null || (r.carpet.enabled && !timer.fan && r.carpet.rooms.includes(r.carpet.boostRoom)));
     const timing = native && runtimeTiming(r.timing);
     const inputs = native && r.telemetryFresh && chassisInputs(r.inputs);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
@@ -298,6 +304,8 @@ function decode(payload) {
         ...(targets && (!targets.job || (r.idle === false && (job?.kind === "rooms" ||
             (job?.kind === "zones" && !targets.job.ordered)))) ? {targets: targets} : {}),
         ...(timer ? {timer: timer} : {}),
+        ...(carpet ? {carpet: Object.freeze({enabled: r.carpet.enabled, rooms: Object.freeze(r.carpet.rooms),
+            boostRoom: r.carpet.boostRoom})} : {}),
         ...(timing ? {timing: timing} : {}),
         ...(inputs ? {inputs: inputs} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),

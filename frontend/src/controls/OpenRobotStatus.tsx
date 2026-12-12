@@ -133,7 +133,8 @@ type Report = null | {stale: true} | {
         quietActive: boolean;
         localMinute: number | null;
     };
-    timer?: {fan: string | null; slot: number | null; floorId: string | null; ticket: string | null};
+    carpet?: {enabled: boolean; rooms: number[]; boostRoom: number | null};
+    timer?: {fan: string | null; rooms: number[]; slot: number | null; floorId: string | null; ticket: string | null};
     exploration?: {stage: keyof typeof mappingStages; visited: number; skipped: number; floorCm2: number};
     targets?: {job: {current: number; total: number; ordered: boolean; room: number | null} | null};
     spot?: {mapped: boolean};
@@ -310,6 +311,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {position.seed === "waiting" ? "Waiting for fresh scans and stable charger contact data" :
                     `Checking ${position.seed === "dock" ? "charger" : "saved robot"} position · ${position.matched} of ${position.required} scans agree`}
             </Typography>}
+            {data.carpet?.boostRoom && <Typography variant="body2">
+                Carpet Mode · High suction requested in room {data.carpet.boostRoom}
+            </Typography>}
             {data.timer?.fan && <Typography variant="body2">
                 Timer fan speed · {data.timer.fan} · This run only
             </Typography>}
@@ -381,7 +385,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     Saved floors
                 </Box>
                 <OpenRobotFloors catalog={data.floors} idle={!!data.idle}
-                    active={data.timer} localizing={!!data.localizing} scans={data.scans}
+                    active={data.timer} carpet={data.carpet} localizing={!!data.localizing} scans={data.scans}
                     recoveryBlocked={data.wheelFault === "discontinuity" && (data.hazardActive !== false || data.wheelAckPending !== false)}/>
             </Box>}
         </Stack>

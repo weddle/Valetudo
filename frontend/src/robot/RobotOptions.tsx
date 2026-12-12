@@ -19,6 +19,7 @@ import {
     useCameraLightControlQuery,
     useCarpetModeStateMutation,
     useCarpetModeStateQuery,
+    useRobotInformationQuery,
     useCarpetSensorModeMutation,
     useCarpetSensorModePropertiesQuery,
     useCarpetSensorModeQuery,
@@ -141,6 +142,7 @@ const KeyLockCapabilitySwitchListMenuItem = () => {
 };
 
 const CarpetModeControlCapabilitySwitchListMenuItem = () => {
+    const {data: robot} = useRobotInformationQuery();
     const {
         data: data,
         isFetching: isFetching,
@@ -160,7 +162,9 @@ const CarpetModeControlCapabilitySwitchListMenuItem = () => {
             disabled={disabled}
             loadError={isError}
             primaryLabel={"Carpet Mode"}
-            secondaryLabel={"When enabled, the vacuum will recognize carpets automatically and increase the suction."}
+            secondaryLabel={robot?.manufacturer === "Wyze" && robot.modelName === "WVCR200S" ?
+                "On Open Robot, choose carpeted rooms in Controls under Saved floors. Automatic detection is unverified." :
+                "When enabled, the vacuum will recognize carpets automatically and increase the suction."}
             icon={<CarpetModeIcon/>}
         />
     );
