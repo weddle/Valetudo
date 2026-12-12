@@ -78,6 +78,13 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     const sample = {backend: "serial", inputs: inputs};
     assert.deepEqual(decode(sample).inputs, inputs);
     assert.ok(Object.isFrozen(decode(sample).inputs.cliff));
+    const feedback = {velocity: [-0.05, 0.7], orientationDeg: [-179, 5, 1], gyroDps: null, toolBytes: [1, 165]};
+    const withFeedback = updates => decode({...sample, inputs: {...inputs, feedback: {...feedback, ...updates}}}).inputs;
+    assert.deepEqual(withFeedback({}).feedback, feedback);
+    assert.ok(Object.isFrozen(withFeedback({gyroDps: [1, 2, 3]}).feedback.gyroDps));
+    for (const bad of [{velocity: ["0", 0]}, {orientationDeg: [1, 2]}, {gyroDps: [0, 0, 400]}, {toolBytes: [-1, 255]}]) {
+        assert.deepEqual(withFeedback(bad), inputs);
+    }
     assert.equal(decode({...sample, telemetryFresh: false}).inputs, undefined);
     assert.equal(decode({...sample, backend: "compatibility"}).inputs, undefined);
     for (const invalid of [{bumper: [1, 0]}, {drop: null}, {cliff: [false]}, {ticks: [-2147483649, 5]},
@@ -725,7 +732,8 @@ test("native chassis inputs show each side, suppress disarmed key starts and exp
     const {status, event, until, chassis} = await startPair(t, false, false, true);
     const inputs = () => status()?.inputs;
     const empty = {bumper: [false, false], drop: [false, false], cliff: [false, false, false, false],
-        ticks: [0, 0], keysMs: [0, 0, 0], dockBytes: [0, 0, 0]};
+        ticks: [0, 0], keysMs: [0, 0, 0], dockBytes: [0, 0, 0],
+        feedback: {velocity: [0, 0], orientationDeg: [0, 0, 0], gyroDps: [0, 0, 0], toolBytes: [0, 0]}};
     assert.deepEqual(inputs(), empty);
     for (const [name, field, index, value] of [
         ["global", "keysMs", 0, 30], ["point", "keysMs", 1, 30], ["dock", "keysMs", 2, 30],
@@ -1211,7 +1219,8 @@ test("Wyze Carpet Mode follows the confirmed floor and changes the simulated blo
     assert.equal((await floor({action: "restore", slot: 1})).result, "ok");
     await until(() => status()?.timer?.ticket && status()?.carpet?.rooms[0] === Number(room.id), "selection not restored");
     await basic.start();
-    await until(() => status()?.carpet?.boostRoom === Number(room.id) && chassis().tools[0] === 1650, "no boost");
+    await until(() => status()?.carpet?.boostRoom === Number(room.id) &&
+        status().inputs?.feedback?.toolBytes[1] === 165 && chassis().tools[0] === 1650, "no boost");
     await assert.rejects(floor(selection), /room layout/);
     await caps.CarpetModeControlCapability.disable();
     await until(() => status()?.carpet?.enabled === false && chassis().tools[0] === 1155, "no return to preset");

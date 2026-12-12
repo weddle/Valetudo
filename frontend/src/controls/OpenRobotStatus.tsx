@@ -87,6 +87,12 @@ type ChassisInputs = {
     ticks: [number, number];
     keysMs: [number, number, number];
     dockBytes: [number, number, number];
+    feedback?: {
+        velocity: [number, number];
+        orientationDeg: [number, number, number];
+        gyroDps: [number, number, number] | null;
+        toolBytes: [number, number];
+    };
 };
 
 const activeInputs = (flags: boolean[], labels = ["Left", "Right"]) =>
@@ -102,6 +108,21 @@ const ChassisSample = ({sample}: {sample: ChassisInputs}) => (
             Cliff · {activeInputs(sample.cliff, ["Left", "Front left", "Front right", "Right"])}
         </Typography>
         <Typography variant="body2">Wheel ticks · Left {sample.ticks[0]} · Right {sample.ticks[1]}</Typography>
+        {sample.feedback && <>
+            <Typography variant="body2">
+                Velocity · {sample.feedback.velocity[0].toFixed(3)} m/s · {sample.feedback.velocity[1].toFixed(3)} rad/s
+            </Typography>
+            <Typography variant="body2">
+                Yaw, pitch, roll · {sample.feedback.orientationDeg.map(v => v.toFixed(2) + "°").join(", ")}
+            </Typography>
+            <Typography variant="body2">
+                Gyro X, Y, Z (°/s) · {sample.feedback.gyroDps?.map(v => v.toFixed(2)).join(", ") ?? "Unavailable"}
+            </Typography>
+            <Typography variant="body2">
+                Actuator byte · 0x{sample.feedback.toolBytes[0].toString(16).padStart(2, "0").toUpperCase()}
+                {" · "}Blower feedback (stock units) · {sample.feedback.toolBytes[1] * 100}
+            </Typography>
+        </>}
         <Typography variant="body2">
             Keys (ms) · Start {sample.keysMs[0]} · Point {sample.keysMs[1]} · Dock {sample.keysMs[2]}
         </Typography>

@@ -250,7 +250,16 @@ function chassisInputs(value) {
         return null;
     }
 
+    const f = value.feedback;
+    const axis = n => Number.isFinite(n) && Math.abs(n) <= 328;
+    const feedback = f && vector(f.velocity, 2, Number.isFinite) &&
+        vector(f.orientationDeg, 3, axis) && (f.gyroDps === null || vector(f.gyroDps, 3, axis)) &&
+        vector(f.toolBytes, 2, v => Number.isInteger(v) && v >= 0 && v <= 255);
     return Object.freeze({
+        ...(feedback ? {feedback: Object.freeze({
+            velocity: Object.freeze(f.velocity), orientationDeg: Object.freeze(f.orientationDeg),
+            gyroDps: f.gyroDps && Object.freeze(f.gyroDps), toolBytes: Object.freeze(f.toolBytes)
+        })} : {}),
         bumper: Object.freeze(value.bumper), drop: Object.freeze(value.drop),
         cliff: Object.freeze(value.cliff), ticks: Object.freeze(value.ticks),
         keysMs: Object.freeze(value.keysMs), dockBytes: Object.freeze(value.dockBytes)
