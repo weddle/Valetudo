@@ -7,6 +7,7 @@ const { buildPreferenceRead, buildPreferenceWrite, reducePreference } = require(
 const { buildMaintenanceCommand, createMaintenanceReports, operations } = require('../features/maintenance/index.cjs');
 const { MapObservations, prepareMapOperation, exact, requestMapId } = require('../features/maps/index.cjs');
 const { renameRoom: buildRenameRoom, mergeRooms: buildMergeRooms, splitRoom: buildSplitRoom, decideWaitingMap: buildDecideWaitingMap, selectSavedMap: buildSelectSavedMap, deleteSavedMap: buildDeleteSavedMap } = require('../features/maps/wire.cjs');
+const { validBoundary } = require('../features/maps/geometry.cjs');
 const { savedGrid, worldToDisplay } = require('../features/maps/saved-grid-projection.cjs');
 const { stockMapMatchesSaved } = require('../features/maps/stock-map-stream.cjs');
 const { CURRENT_POSITION_COMMAND } = require('../features/maps/current-position.cjs');
@@ -259,8 +260,8 @@ class RuntimeController extends EventEmitter {
             case 'cleanRooms': {
                 nativeWrite = true;
                 const ids = params?.roomsId;
-                if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 ||
-                    !ids.every(id => Number.isInteger(id) && id >= 1 && id <= 255)) {
+                if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || new Set(ids).size !== ids.length ||
+                    !Array.from(ids).every(id => Number.isInteger(id) && id >= 1 && id <= 255)) {
                     throw new TypeError('Expected 1–50 native room IDs');
                 }
                 message = {cmd: 'set_room_clean', rooms_id: ids, value: 1, vacuum_mop_mode: 0};
@@ -269,7 +270,8 @@ class RuntimeController extends EventEmitter {
             case 'cleanZones': {
                 nativeWrite = true;
                 const areas = params?.areas;
-                if (!Array.isArray(areas) || areas.length < 1 || areas.length > 20) {
+                if (!Array.isArray(areas) || areas.length < 1 || areas.length > 20 ||
+                    !Array.from(areas).every(a => validBoundary(a?.PointList, 4))) {
                     throw new TypeError('Expected 1–20 zone areas');
                 }
                 message = {cmd: 'set_area_clean', areas, type: 6, value: 1, vacuum_mop_mode: 0};
@@ -293,9 +295,7 @@ class RuntimeController extends EventEmitter {
                 if (!Array.isArray(list) || list.length > 20) throw new TypeError('Expected 0–20 restrictions');
                 for (const wall of list) {
                     const count = wall?.Type === 5 ? 2 : wall?.Type === 6 ? 4 : 0;
-                    if (!count || wall.Count !== count || !Array.isArray(wall.PointList) ||
-                        wall.PointList.length !== count || wall.PointList.some(p => !Number.isFinite(p?.PointX) || !Number.isFinite(p?.PointY)) ||
-                        new Set(wall.PointList.map(p => [p.PointX, p.PointY].join(','))).size !== count) {
+                    if (!count || wall.Count !== count || !validBoundary(wall.PointList, count)) {
                         throw new TypeError('Invalid virtual wall or restricted zone');
                     }
                 }

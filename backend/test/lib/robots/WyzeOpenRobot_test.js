@@ -223,9 +223,7 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     assert.deepEqual(ingest(matrix).raster, base.raster);
 });
 
-test("Valetudo drives the isolated pair through cleaning, pause, return and exploration", {
-    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 35000
-}, async t => {
+async function startPair(t) {
     const dir = fs.mkdtempSync(join(require("node:os").tmpdir(), "open-robot-pair-"));
     const wyzePath = join(dir, "wyze.sock");
     const children = [];
@@ -276,6 +274,13 @@ test("Valetudo drives the isolated pair through cleaning, pause, return and expl
     assert.equal(status().backend, "simulated");
     assert.equal(status().armed, true);
     const basic = robot.capabilities.BasicControlCapability;
+    return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until};
+}
+
+test("Valetudo drives the isolated pair through cleaning, pause, return and exploration", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 35000
+}, async t => {
+    const {basic, robot, controller, mode, status, until} = await startPair(t);
     const fan = robot.capabilities.FanSpeedControlCapability;
     await fan.selectPreset("low");
     await until(() => controller.preferenceSnapshot()?.fan?.value === "low", "missing low fan preset");
@@ -320,4 +325,77 @@ test("Valetudo drives the isolated pair through cleaning, pause, return and expl
     await mode(0);
     await until(() => robot.state.map.pixelSize === 2.5, "missing live HD map");
     assert.ok(robot.state.map.layers.some(layer => layer.type === "wall"));
+});
+
+test("Wyze map edits survive restore and targeted missions resume on the isolated pair", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 35000
+}, async t => {
+    const {basic, robot, controller, mode, status, until} = await startPair(t);
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await mode(45);
+    await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 2.5, "no map");
+    await basic.stop();
+    await mode(0);
+    const segments = () => robot.state.map.layers.filter(l => l.type === "segment").map(l => l.metaData);
+
+    const caps = robot.capabilities;
+    const [room] = await caps.MapSegmentationCapability.getSegments();
+    const edit = caps.MapSegmentEditCapability;
+    const restrictions = caps.CombinedVirtualRestrictionsCapability;
+    await caps.MapSegmentRenameCapability.renameSegment(room, "Den");
+    await until(() => segments().some(s => s.name === "Den"), "missing room name");
+    await edit.splitSegment(room, {x: 225, y: 5}, {x: 225, y: 350});
+    await until(() => segments().length === 2, "missing split");
+    const split = segments().find(s => s.segmentId !== room.id);
+    const box = (x, y, w, h) => ({
+        points: {pA: {x: x, y: y}, pB: {x: x + w, y: y}, pC: {x: x + w, y: y + h}, pD: {x: x, y: y + h}}
+    });
+    const polygon = box(45, 60, 40, 40);
+    const line = {points: {pA: {x: 100, y: 55}, pB: {x: 100, y: 155}}};
+    const points = type => robot.state.map.entities.find(e => e.type === type)?.points;
+    await restrictions.setVirtualRestrictions({restrictedZones: [polygon], virtualWalls: [line]});
+    await until(() => points("virtual_wall") && points("no_go_area"), "missing restrictions");
+    assert.deepEqual(points("virtual_wall"), [100, 55, 100, 155]);
+    assert.deepEqual(points("no_go_area"), [45, 60, 85, 60, 85, 100, 45, 100]);
+    const readback = await restrictions.getVirtualRestrictions();
+    assert.deepEqual(readback.virtualWalls[0].points, line.points);
+    assert.deepEqual(readback.restrictedZones[0].points, polygon.points);
+    const floor = params => controller.submit("openRobotFloor", params);
+    assert.equal((await floor({action: "save", slot: 1, name: "Main"})).result, "ok");
+    await edit.joinSegments(room, {id: split.segmentId});
+    await until(() => segments().length === 1, "missing merge");
+    await restrictions.setVirtualRestrictions({restrictedZones: [], virtualWalls: []});
+    await until(() => !points("virtual_wall") && !points("no_go_area"), "uncleared restrictions");
+    assert.equal((await floor({action: "restore", slot: 1})).result, "ok");
+    await until(() => status()?.localizing === false && segments().length === 2 && points("virtual_wall"), "missing restored map");
+    assert.ok(segments().some(s => s.name === "Den"));
+    assert.deepEqual(points("virtual_wall"), [100, 55, 100, 155]);
+    assert.deepEqual(points("no_go_area"), [45, 60, 85, 60, 85, 100, 45, 100]);
+    await caps.MapSegmentationCapability.executeSegmentAction([{id: split.segmentId}]);
+    await mode(25);
+    await until(() => status()?.mission?.kind === "rooms" && status().mission.cleanedCm2 > 0, "no room pass");
+    assert.ok(status().mission.waypointsTotal > 0);
+    await basic.pause();
+    await mode(27);
+    await basic.start();
+    await mode(25);
+    await basic.stop();
+    await mode(0);
+    await edit.joinSegments(room, {id: split.segmentId});
+    await until(() => segments().length === 1, "missing merge");
+    await restrictions.setVirtualRestrictions({restrictedZones: [], virtualWalls: []});
+    await until(() => !points("virtual_wall") && !points("no_go_area"), "uncleared restrictions");
+    await caps.ZoneCleaningCapability.start({zones: [box(215, 125, 145, 115)]});
+    await mode(7);
+    await until(() => status()?.mission?.kind === "zones" && status().mission.cleanedCm2 > 0, "no zone pass");
+    const total = status().mission.waypointsTotal;
+    assert.ok(total > 0);
+    await basic.pause();
+    await mode(9);
+    await basic.start();
+    await mode(7);
+    await until(() => status()?.mission?.kind === "zones" && !status().mission.paused, "zone did not resume");
+    assert.equal(status().mission.waypointsTotal, total);
+    await basic.stop();
+    await mode(0);
 });

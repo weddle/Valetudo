@@ -101,6 +101,13 @@ test("a virtual wall by itself must never become a clear", async t => {
     const line = robot.state.map.entities.find(entity => entity.type === "virtual_wall");
     assert.deepEqual(line.points, [10, 20, 50, 20]);
     await assert.rejects(caps.setVirtualRestrictions({}));
+    await assert.rejects(caps.setVirtualRestrictions({virtualWalls: []}));
+    const rooms = robot.capabilities.MapSegmentationCapability;
+    for (const id of ["12junk", "1.5", "01", [10], 256]) {
+        await assert.rejects(rooms.executeSegmentAction([{id}]), TypeError);
+        await assert.rejects(robot.capabilities.MapSegmentRenameCapability.renameSegment({id}, "Den"), TypeError);
+    }
+    await assert.rejects(rooms.executeSegmentAction([{id: "10"}], {iterations: 2}), TypeError);
 });
 
 test("a stock RobotMap can carry both a line and a polygon in the live display", () => {
@@ -152,4 +159,21 @@ test("a delayed Wi-Fi utility does not block pause or allow overlapping changes"
     assert.equal(messages.at(-1).value, 2);
     assert.equal(finished, false);
     await failed;
+});
+
+test("invalid geometry and ambiguous room targets never reach the Wyze socket", async t => {
+    const {controller, messages} = await fixture(t);
+    const point = (x, y) => ({PointX: x, PointY: y});
+    const a = point(0, 0);
+    const b = point(1, 0);
+    const c = point(1, 1);
+    const d = point(0, 1);
+    const before = messages.length;
+    for (const list of [[a, c, b, d], [a, b, point(1 + 1e-10, 0), d], [a, b, point(2, 0), d], [a, b, c, a]]) {
+        await assert.rejects(controller.submit("cleanZones", {areas: [{PointList: list}]}), TypeError);
+        const wall = {Type: 6, Count: 4, PointList: list};
+        await assert.rejects(controller.submit("setRestrictions", {virwallList: [wall]}), TypeError);
+    }
+    await assert.rejects(controller.submit("cleanRooms", {roomsId: [10, 10]}), TypeError);
+    assert.equal(messages.length, before);
 });

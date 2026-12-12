@@ -44,4 +44,33 @@ function rectanglePoints(points) {
     return p; // preserve traversal; no guessed reordering
 }
 
-module.exports={createMapTransform,rectanglePoints};
+// Valetudo sends either a line or a four-corner perimeter. Check the
+// actual float32 coordinates before replacing restrictions or starting a job.
+function validBoundary(points, count) {
+    if (!Array.isArray(points) || points.length !== count || ![2, 4].includes(count)) {
+        return false;
+    }
+    const vertices = [];
+    for (const p of points) {
+        if (!Number.isFinite(p?.PointX) || !Number.isFinite(p?.PointY)) {
+            return false;
+        }
+        const x = Math.fround(p.PointX);
+        const y = Math.fround(p.PointY);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x - 1100, y - 1100) <= 1 ||
+            vertices.some(v => v.x === x && v.y === y)) {
+            return false;
+        }
+        vertices.push({x: x, y: y});
+    }
+    if (count === 2) {
+        return true;
+    }
+
+    const turn = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+    const turns = vertices.map((v, i) => turn(v, vertices[(i + 1) % 4], vertices[(i + 2) % 4]));
+    // A simple quadrilateral has at most one reflex corner.
+    return !turns.includes(0) && turns.reduce((sum, value) => sum + value, 0) !== 0;
+}
+
+module.exports = {createMapTransform, rectanglePoints, validBoundary};

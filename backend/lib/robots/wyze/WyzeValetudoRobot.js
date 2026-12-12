@@ -179,14 +179,23 @@ class WyzeSpeakerTest extends SpeakerTestCapability {
     async playTestSound() { await playLocateCue(); }
 }
 
+function nativeRoomId(segment) {
+    const id = segment?.id;
+    if ((typeof id !== "string" && typeof id !== "number") ||
+        !/^[1-9][0-9]{0,2}$/u.test(String(id)) || Number(id) > 255) {
+        throw new TypeError("Invalid Wyze segment ID");
+    }
+    return Number(id);
+}
+
 class WyzeMapSegmentation extends MapSegmentationCapability {
     constructor(robot, submit) { super({robot}); this.submit = submit; }
     getProperties() { return {iterationCount: {min: 1, max: 1}, customOrderSupport: false}; }
-    async executeSegmentAction(segments) {
-        const roomsId = segments.map(s => Number.parseInt(String(s.id), 10));
-        if (!roomsId.length || roomsId.some(id => !Number.isInteger(id) || id < 1 || id > 255)) {
-            throw new Error("Invalid segment IDs");
+    async executeSegmentAction(segments, options) {
+        if ((options?.iterations ?? 1) !== 1 || options?.customOrder) {
+            throw new TypeError("Wyze supports a single pass in native order");
         }
+        const roomsId = Array.from(segments, nativeRoomId);
         await this.submit("cleanRooms", {roomsId});
     }
 }
@@ -198,6 +207,9 @@ class WyzeZoneCleaning extends ZoneCleaningCapability {
         const info = this.getGrid();
         if (!info?.grid) throw new Error("No active map grid available for zone cleaning");
         const transform = createMapTransform(info.grid, {flipY: true});
+        if ((options?.iterations ?? 1) !== 1) {
+            throw new TypeError("Wyze supports one pass per zone");
+        }
         const zones = Array.isArray(options) ? options : options?.zones ?? [];
         const areas = zones.map(zone => {
             const pts = ["pA", "pB", "pC", "pD"].map(k => transform.toNative(zone.points[k]));
@@ -211,7 +223,7 @@ class WyzeMapSegmentRename extends MapSegmentRenameCapability {
     constructor(robot, submit, getGrid) { super({robot}); this.submit = submit; this.getGrid = getGrid; }
     async renameSegment(segment, name) {
         const info = this.getGrid();
-        const roomId = Number.parseInt(String(segment.id), 10);
+        const roomId = nativeRoomId(segment);
         if (!info?.mapId || !Number.isInteger(roomId)) throw new Error("Active map and valid segment ID required");
         await this.submit("renameRoom", {mapId: info.mapId, roomId, name});
     }
@@ -221,14 +233,14 @@ class WyzeMapSegmentEdit extends MapSegmentEditCapability {
     constructor(robot, submit, getGrid) { super({robot}); this.submit = submit; this.getGrid = getGrid; }
     async joinSegments(segmentA, segmentB) {
         const info = this.getGrid();
-        const roomA = Number.parseInt(String(segmentA.id), 10);
-        const roomB = Number.parseInt(String(segmentB.id), 10);
+        const roomA = nativeRoomId(segmentA);
+        const roomB = nativeRoomId(segmentB);
         if (!info?.mapId || !Number.isInteger(roomA) || !Number.isInteger(roomB)) throw new Error("Active map and valid segment IDs required");
         await this.submit("mergeRooms", {mapId: info.mapId, roomA, roomB});
     }
     async splitSegment(segment, pA, pB) {
         const info = this.getGrid();
-        const roomId = Number.parseInt(String(segment.id), 10);
+        const roomId = nativeRoomId(segment);
         if (!info?.mapId || !info?.grid || !Number.isInteger(roomId)) throw new Error("Active map and valid segment ID required");
         const transform = createMapTransform(info.grid, {flipY: true});
         await this.submit("splitRoom", {mapId: info.mapId, roomId, pA: transform.toNative(pA), pB: transform.toNative(pB)});
@@ -245,9 +257,8 @@ class WyzeCombinedVirtualRestrictions extends CombinedVirtualRestrictionsCapabil
         const info = this.getGrid();
         if (!info?.grid) throw new Error("No active map grid available for restrictions");
         const transform = createMapTransform(info.grid, {flipY: true});
-        const {restrictedZones: zones = [], virtualWalls: lines = []} = virtualRestrictions;
-        if (!Array.isArray(lines) || !Array.isArray(zones) ||
-            (virtualRestrictions.restrictedZones === undefined && virtualRestrictions.virtualWalls === undefined)) {
+        const {restrictedZones: zones, virtualWalls: lines} = virtualRestrictions;
+        if (!Array.isArray(lines) || !Array.isArray(zones)) {
             throw new TypeError("Expected a complete restrictions update");
         }
         const virwallList = zones.map((zone, idx) => {
