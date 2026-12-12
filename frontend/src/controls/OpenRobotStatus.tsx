@@ -22,6 +22,7 @@ type Report = null | {stale: true} | {
     armed: boolean;
     backend?: "compatibility" | "simulated" | "serial";
     dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
+    dustbinInstalled?: boolean;
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
     settings?: {
         storage: "memory" | "saved" | "pending" | "error";
@@ -86,6 +87,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
     const battery = data.battery;
     const leaving = dock?.stage === "depart" || dock?.stage === "blocked";
     const warnings = [
+        data.dustbinInstalled === false && "Dustbin missing · Install it before starting or resuming",
         battery?.level === "blocked" && "Battery voltage out of range or recovering · Motion blocked",
         battery?.level === "low" && "Low battery · Recharge before starting a new task",
         battery?.level === "reserve" && "Battery reserve · Only return to dock is available",
@@ -128,7 +130,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {" · "}{Math.floor(job.toolSeconds / 60)}m {job.toolSeconds % 60}s of brush use
             </Typography>}
             {warnings.length > 0 && (
-                <Alert severity={data.recoveryRequired || data.cliffOrDrop || data.motionFault || battery?.level === "blocked" ? "error" : "warning"}>
+                <Alert severity={data.dustbinInstalled === false || data.recoveryRequired || data.cliffOrDrop || data.motionFault || battery?.level === "blocked" ? "error" : "warning"}>
                     {warnings.join(" · ")}
                 </Alert>
             )}
@@ -140,6 +142,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     {data.scans} scans · {data.frontRangeM === null ? "No front range" :
                         `Nearest front return ${data.frontRangeM.toFixed(2)} m`}
                 </Typography>
+                {data.dustbinInstalled !== undefined && <Typography variant="body2">
+                    Dustbin · {data.dustbinInstalled ? "Installed" : "Missing"}
+                </Typography>}
                 {battery && <Typography variant="body2">
                     Battery · {battery.volts.toFixed(1)} V · Charge estimated from voltage
                 </Typography>}

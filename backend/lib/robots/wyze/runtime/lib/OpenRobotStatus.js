@@ -144,6 +144,8 @@ function decode(payload) {
         version: 1,
         ...(dock ? {dock: dock} : {}),
         ...(battery ? {battery: battery} : {}),
+        ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
+            {dustbinInstalled: r.dustbinInstalled} : {}),
         ...(timer ? {timer: timer} : {}),
         ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
         ...(settings ? {settings: settings} : {}),

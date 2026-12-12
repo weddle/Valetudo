@@ -395,7 +395,7 @@ class RuntimeController extends EventEmitter {
             throw failure('ERR_RUNTIME_NATIVE_WRITES_DISABLED', 'Native data writes are disabled');
         }
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
-        if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) this.#checkBattery(false);
+        if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) this.#checkMotion(false);
         if (operation === 'openRobotTimer') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             return this.#read(s, message, operation);
@@ -524,8 +524,18 @@ class RuntimeController extends EventEmitter {
         return s.closed.promise;
     }
 
-    #checkBattery(returning) {
-        const level = this.openRobotSnapshot()?.battery?.level;
+    #checkMotion(returning) {
+        const status = this.openRobotSnapshot();
+        if (this.#nativeRuntime && !status?.telemetryFresh) {
+            throw failure('ERR_RUNTIME_UNAVAILABLE', 'Wait for fresh chassis data.');
+        }
+        if (status?.dustbinInstalled === false) {
+            throw failure('ERR_RUNTIME_DUSTBIN', 'Install the dustbin before starting a task.');
+        }
+        if (status?.localizing) {
+            throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Verify the active map before starting a task.');
+        }
+        const level = status?.battery?.level;
         if (level === 'blocked') {
             throw failure('ERR_RUNTIME_BATTERY', 'Battery voltage outside operating range or recovering. Motion is blocked.');
         }
@@ -575,7 +585,7 @@ class RuntimeController extends EventEmitter {
         if (action !== 'home' && ([7, 9, 45, 46].includes(mode))) {
             message = {cmd: 'set_mode', type: [7, 9].includes(mode) ? 6 : 7, value: message.value};
         }
-        if (action !== 'pause' && action !== 'stop') this.#checkBattery(message === CONTROL.home);
+        if (action !== 'pause' && action !== 'stop') this.#checkMotion(message === CONTROL.home);
         await this.#write(s, message);
         this.#assertActive(s);
         const receipt = Object.freeze({ status: 'sent-unconfirmed', action });

@@ -28,6 +28,11 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
+    const binStatus = {backend: "simulated", dustbinInstalled: false};
+    assert.equal(decode(binStatus).dustbinInstalled, false);
+    assert.equal(decode({...binStatus, dustbinInstalled: 0}).dustbinInstalled, undefined);
+    assert.equal(decode({...binStatus, telemetryFresh: false}).dustbinInstalled, undefined);
+    assert.equal(decode({...binStatus, backend: "compatibility"}).dustbinInstalled, undefined);
     const reportWithStartup = (startup, backend = "simulated") => decode({
         backend: backend, idle: true, localizing: true, recoveryRequired: true,
         floors: {slots: {}, requestId: null, result: "idle", startup: startup}
@@ -369,6 +374,25 @@ test("Valetudo confirms native quiet hours and fan settings with local storage",
     await dnd.setDndConfiguration({enabled: false, start: {hour: 22, minute: 0}, end: midnight});
     await until(() => settings()?.quietEnabled === false && !settings().quietActive &&
         settings().storage === "saved", "quiet hours still enabled");
+});
+
+test("Wyze bin removal blocks commands and reinstating the bin leaves cleaning paused", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 15000
+}, async t => {
+    const {robot, basic, status, until, event, mode} = await startPair(t);
+    assert.equal(status().dustbinInstalled, true);
+    await basic.start();
+    await until(() => status()?.mission?.kind === "clean", "no active job");
+    event("bin-out");
+    await until(() => status()?.dustbinInstalled === false && status().mission.paused, "bin removal did not pause");
+    await assert.rejects(basic.start(), {code: "ERR_RUNTIME_DUSTBIN"});
+    await assert.rejects(basic.home(), {code: "ERR_RUNTIME_DUSTBIN"});
+    await assert.rejects(robot.capabilities.MappingPassCapability.startMapping(), {code: "ERR_RUNTIME_DUSTBIN"});
+    event("clear");
+    await until(() => status()?.dustbinInstalled === true, "dustbin refit missing");
+    assert.equal(status().mission.paused, true);
+    await basic.stop();
+    await mode(0);
 });
 
 test("Wyze low battery blocks new jobs and still allows return and stop", {
