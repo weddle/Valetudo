@@ -1325,9 +1325,19 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     const restrictions = caps.CombinedVirtualRestrictionsCapability;
     await caps.MapSegmentRenameCapability.renameSegment(room, "Den");
     await until(() => segments().some(s => s.name === "Den"), "missing room name");
+    // A partially observed room can already have several automatic segments.
+    const original = new Set(segments().map(s => s.segmentId));
+    const matchesSegments = expected => {
+        const ids = segments().map(s => s.segmentId);
+        return ids.length === expected.size && [...expected].every(id => ids.includes(id));
+    };
+    const merged = () => matchesSegments(original);
     await edit.splitSegment(room, {x: 225, y: 5}, {x: 225, y: 350});
-    await until(() => segments().length === 2, "missing split");
-    const split = segments().find(s => s.segmentId !== room.id);
+    await until(() => segments().length === original.size + 1, "missing split");
+    const split = segments().find(s => !original.has(s.segmentId));
+    assert.ok(split, "no new segment ID");
+    const afterSplit = new Set([...original, split.segmentId]);
+    assert.ok(matchesSegments(afterSplit));
     const box = (x, y, w, h) => ({
         points: {pA: {x: x, y: y}, pB: {x: x + w, y: y}, pC: {x: x + w, y: y + h}, pD: {x: x, y: y + h}}
     });
@@ -1351,13 +1361,13 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     }}};
     timed.metaData = policy.prepare(timed, undefined, shown.floorId);
     await edit.joinSegments(room, {id: split.segmentId});
-    await until(() => segments().length === 1, "missing merge");
+    await until(merged, "missing merge");
     await until(() => status()?.timer?.floorId === null, "merge did not invalidate schedule");
     await assert.rejects(policy.execute(timed), /original saved floor/);
     await restrictions.setVirtualRestrictions({restrictedZones: [], virtualWalls: []});
     await until(() => !points("virtual_wall") && !points("no_go_area"), "uncleared restrictions");
     assert.equal((await floor({action: "restore", slot: 1})).result, "ok");
-    await until(() => status()?.localizing === false && segments().length === 2 && points("virtual_wall"), "missing restored map");
+    await until(() => status()?.localizing === false && matchesSegments(afterSplit) && points("virtual_wall"), "missing restored map");
     assert.ok(segments().some(s => s.name === "Den"));
     assert.deepEqual(points("virtual_wall"), [100, 55, 100, 155]);
     assert.deepEqual(points("no_go_area"), [45, 60, 85, 60, 85, 100, 45, 100]);
@@ -1378,7 +1388,7 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     await basic.stop();
     await mode(0);
     await edit.joinSegments(room, {id: split.segmentId});
-    await until(() => segments().length === 1, "missing merge");
+    await until(merged, "missing merge");
     await restrictions.setVirtualRestrictions({restrictedZones: [], virtualWalls: []});
     await until(() => !points("virtual_wall") && !points("no_go_area"), "uncleared restrictions");
     await caps.ZoneCleaningCapability.start({zones: [box(215, 125, 145, 115)]});
@@ -1507,10 +1517,13 @@ test("native targeted cleaning binds room order, zone passes and cancellation to
     assert.equal(standard().flag, "mapping");
     await basic.stop();
     await mode(0);
-    const [room] = await rooms.getSegments();
+    const original = await rooms.getSegments();
+    const [room] = original;
     await caps.MapSegmentEditCapability.splitSegment(room, {x: 225, y: 5}, {x: 225, y: 350});
-    await until(() => robot.state.map.layers.filter(l => l.type === "segment").length === 2, "no split");
-    const selected = (await rooms.getSegments()).reverse();
+    await until(() => robot.state.map.layers.filter(l => l.type === "segment").length === original.length + 1, "no split");
+    const split = (await rooms.getSegments()).find(s => !original.some(r => r.id === s.id));
+    assert.ok(split, "no new segment ID");
+    const selected = [split, room];
     const options = {iterations: 3, customOrder: true};
     await assert.rejects(rooms.executeSegmentAction(selected, {...options, iterations: 4}), TypeError);
     await assert.rejects(rooms.executeSegmentAction([room, room], options), TypeError);
