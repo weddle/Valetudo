@@ -520,17 +520,18 @@ async function startPair(t, persist = false, armed = true, local = false) {
     const basic = robot.capabilities.BasicControlCapability;
     // Node's dgram supports IP only. Use the standard Python Unix datagram
     // client to inject a sensor event into this private simulated chassis.
-    const event = value => execFileSync("python3", ["-c",
-        "import socket, sys; socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).sendto(sys.argv[2].encode(), sys.argv[1])",
-        join(dir, "sim.sock"), value], {timeout: 2000});
-    const chassis = () => JSON.parse(execFileSync("python3", ["-c", [
+    // Wait for the simulator to apply each event. A successful send alone
+    // can race the next mission request by a hardware polling interval.
+    const event = value => JSON.parse(execFileSync("python3", ["-c", [
         "import os, socket, sys",
         "s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)",
         "s.settimeout(1)",
         "s.bind(sys.argv[1] + str(os.getpid()))",
-        "s.sendto(b'status', sys.argv[1])",
-        "print(s.recv(4096).decode())"
-    ].join("\n"), join(dir, "sim.sock")], {timeout: 2000, encoding: "utf8"}));
+        "s.sendto(sys.argv[2].encode(), sys.argv[1])",
+        "print(s.recv(4096).decode())",
+        "os.unlink(s.getsockname())"
+    ].join("\n"), join(dir, "sim.sock"), value], {timeout: 2000, encoding: "utf8"}));
+    const chassis = () => event("status");
     return {dir: dir, basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until, event: event, chassis: chassis};
 }
 
@@ -1056,7 +1057,7 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
             x: Math.round(100 * (-0.75 - grid.minX)), y: grid.heightCm - 1 + Math.round(100 * grid.minY)
         }});
     };
-    event("charge-blocked");
+    assert.equal(event("charge-blocked").event, "charge-blocked");
     await go();
     await until(() => status()?.dock?.stage === "blocked" && status()?.motionFault, "missed rear obstacle");
     assert.equal(chassis().motionCount, before.motionCount);
