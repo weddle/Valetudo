@@ -73,6 +73,7 @@ type Report = null | {stale: true} | {
     frontFresh: boolean;
     frontRangeM: number | null;
     cliffOrDrop: boolean;
+    hazardActive?: boolean;
     bumper: boolean;
     motionFault: boolean;
     scans: number;
@@ -127,7 +128,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         data.routeFault && routeWarnings[data.routeFault],
         data.recoveryRequired && "Motion blocked · Reload a saved floor or start a blank map",
         !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
-        data.cliffOrDrop && "Cliff or wheel drop latched",
+        data.cliffOrDrop && (data.hazardActive === true ? "Cliff or wheel drop detected · Check the robot" :
+            data.hazardActive === false ? "Cliff or wheel drop cleared · Check position before restarting" :
+                "Cliff or wheel drop latched"),
         data.bumper && "Bumper pressed",
         dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
         dock?.stage === "blocked" && "Check the dock contacts and space behind the robot before retrying",

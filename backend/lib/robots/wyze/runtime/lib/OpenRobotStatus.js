@@ -201,6 +201,8 @@ function decode(payload) {
         ...(dock ? {dock: dock} : {}),
         ...(totals ? {statistics: totals} : {}),
         ...(battery ? {battery: battery} : {}),
+        ...(native && r.telemetryFresh && typeof r.hazardActive === "boolean" ?
+            {hazardActive: r.hazardActive} : {}),
         ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
             {dustbinInstalled: r.dustbinInstalled} : {}),
         ...(audio ? {audio: audio} : {}),

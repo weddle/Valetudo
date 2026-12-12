@@ -549,6 +549,12 @@ class RuntimeController extends EventEmitter {
         if (this.#nativeRuntime && !status?.telemetryFresh) {
             throw failure('ERR_RUNTIME_UNAVAILABLE', 'Wait for fresh chassis data.');
         }
+        if (this.#nativeRuntime && status?.armed !== true) {
+            throw failure('ERR_RUNTIME_DISARMED', 'Open Robot motors are disarmed.');
+        }
+        if (this.#nativeRuntime && status?.hazardActive) {
+            throw failure('ERR_RUNTIME_HAZARD', 'Clear the cliff or wheel drop before starting a task.');
+        }
         if (status?.dustbinInstalled === false) {
             throw failure('ERR_RUNTIME_DUSTBIN', 'Install the dustbin before starting a task.');
         }

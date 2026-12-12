@@ -59,6 +59,11 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     for (const invalid of [[0], [1, 2, 3, 4, 65536], [0, 1, 2, 3, -1], [1, 0, 1.2, 2, 3]]) {
         assert.equal(decode({...wheel, currentsMa: invalid}).currentsMa, undefined);
     }
+    const hazard = {backend: "simulated", cliffOrDrop: true, hazardActive: true};
+    assert.equal(decode(hazard).hazardActive, true);
+    assert.equal(decode({...hazard, hazardActive: false}).hazardActive, false);
+    assert.equal(decode({...hazard, telemetryFresh: false}).hazardActive, undefined);
+    assert.equal(decode({...hazard, hazardActive: 1}).hazardActive, undefined);
     const binStatus = {backend: "simulated", dustbinInstalled: false};
     assert.equal(decode(binStatus).dustbinInstalled, false);
     assert.equal(decode({...binStatus, dustbinInstalled: 0}).dustbinInstalled, undefined);
@@ -322,14 +327,17 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     assert.deepEqual(ingest(matrix).raster, base.raster);
 });
 
-async function isolatedRuntime(t, persist) {
+async function isolatedRuntime(t, persist, armed = true) {
     const dir = fs.mkdtempSync(join(require("node:os").tmpdir(), "open-robot-pair-"));
     const wyzePath = join(dir, "wyze.sock");
     const children = [];
     const owner = {};
     const launch = name => {
         // Both processes must negotiate the simulation profile before commands work.
-        const args = ["--simulate", "--run-dir", dir, "--arm-motors"];
+        const args = ["--simulate", "--run-dir", dir];
+        if (armed) {
+            args.push("--arm-motors");
+        }
         if (persist && name === "wvcr-robotd") {
             args.push("--state-dir", join(dir, "state"));
         }
@@ -366,8 +374,8 @@ async function isolatedRuntime(t, persist) {
     return {dir: dir, wyzePath: wyzePath, until: until, owner: owner};
 }
 
-async function startPair(t, persist = false) {
-    const {dir, wyzePath, until, owner} = await isolatedRuntime(t, persist);
+async function startPair(t, persist = false, armed = true) {
+    const {dir, wyzePath, until, owner} = await isolatedRuntime(t, persist, armed);
     const controller = new RuntimeController({
         transport: new RobotAppTransport({socketPath: wyzePath, allowNativeWrites: true}),
         store: new ObservationStore({stockTracking: true, mapsEnabled: true}),
@@ -382,7 +390,7 @@ async function startPair(t, persist = false) {
     const mode = id => until(() => controller.snapshot().status?.fields?.mode?.value === id, "missing mode " + id);
     await until(() => status()?.telemetryFresh, "missing live hardware status");
     assert.equal(status().backend, "simulated");
-    assert.equal(status().armed, true);
+    assert.equal(status().armed, armed);
     const basic = robot.capabilities.BasicControlCapability;
     // Node's dgram supports IP only. Use the standard Python Unix datagram
     // client to inject a sensor event into this private simulated chassis.
@@ -402,6 +410,37 @@ test("midnight quiet hours require an explicit Open Robot capability", () => {
     assert.equal(isMaintenanceCommand(command), false);
     assert.equal(isMaintenanceCommand(command, {allowNativeWrites: true}), true);
     assert.equal(isMaintenanceCommand({...command, end_time: 0}, {allowNativeWrites: true}), false);
+});
+
+test("native disarmed controls refuse travel while retaining stop and non-motion features", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 12000
+}, async t => {
+    const {robot, basic, status} = await startPair(t, false, false);
+    const disarmed = {code: "ERR_RUNTIME_DISARMED"};
+    await assert.rejects(basic.start(), disarmed);
+    await assert.rejects(basic.home(), disarmed);
+    await assert.rejects(robot.capabilities.MappingPassCapability.startMapping(), disarmed);
+    await basic.stop();
+    await robot.capabilities.LocateCapability.locate();
+    assert.equal(status().audio.result, "simulated");
+    assert.equal(status().idle, true);
+});
+
+test("native drop indications block travel until cleared", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 12000
+}, async t => {
+    const {basic, status, event, until} = await startPair(t);
+    event("drop");
+    await until(() => status()?.cliffOrDrop && status().hazardActive, "drop not detected");
+    await assert.rejects(basic.start(), {code: "ERR_RUNTIME_HAZARD"});
+    await assert.rejects(basic.home(), {code: "ERR_RUNTIME_HAZARD"});
+    await basic.stop();
+    event("clear");
+    await until(() => status()?.hazardActive === false && status().cliffOrDrop, "drop not cleared or latch released");
+    assert.equal(status().idle, true);
+    await basic.start();
+    await until(() => status()?.cliffOrDrop === false && status().mission?.kind === "clean", "explicit start refused");
+    await basic.stop();
 });
 
 test("Locate and speaker test share local playback, wait for completion and respect quiet hours", {
