@@ -94,6 +94,18 @@ function mission(value) {
     });
 }
 
+function exploration(value) {
+    if (!["depart", "observe", "travel", "search"].includes(value?.stage) ||
+        !["visited", "skipped", "floorCm2"].every(k =>
+            Number.isSafeInteger(value[k]) && value[k] >= 0 && value[k] <= 0xffffffff) ||
+        value.visited + value.skipped > 64) {
+        return null;
+    }
+    return Object.freeze({
+        stage: value.stage, visited: value.visited, skipped: value.skipped, floorCm2: value.floorCm2
+    });
+}
+
 function statistics(value) {
     const valid = n => Number.isSafeInteger(n) && n >= 0;
     if (!["memory", "saved", "pending", "error", "unreadable"].includes(value?.storage) ||
@@ -194,6 +206,7 @@ function decode(payload) {
     const native = ["serial", "simulated"].includes(r.backend);
     const floors = catalog(r.floors, native);
     const job = mission(r.mission);
+    const mapping = native && r.idle === false && job?.kind === "explore" && exploration(r.exploration);
     const totals = native && statistics(r.statistics);
     const dock = r.telemetryFresh && docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
@@ -204,7 +217,7 @@ function decode(payload) {
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
     const wheelFault = native && ["left", "right", "both", "discontinuity"].includes(r.wheelFault);
-    const routeFault = native && r.motionFault && job?.paused && r.idle === false && job.kind !== "explore" &&
+    const routeFault = native && r.motionFault && job?.paused && r.idle === false && (job.kind !== "explore" || mapping) &&
         ["empty", "timeout", "stalled", "targetBlocked", "noPath", "detourBlocked", "frontBlocked"].includes(r.routeFault);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
@@ -217,6 +230,7 @@ function decode(payload) {
         ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
             {dustbinInstalled: r.dustbinInstalled} : {}),
         ...(audio ? {audio: audio} : {}),
+        ...(mapping ? {exploration: mapping} : {}),
         ...(navigation ? {navigation: navigation} : {}),
         ...(spot && (job?.kind === "spot") === !!spot.center ? {spot: spot} : {}),
         ...(timer ? {timer: timer} : {}),

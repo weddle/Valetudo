@@ -12,6 +12,10 @@ const missionNames = {
     explore: "Mapping", return: "Returning to dock", goto: "Going to destination", spot: "Spot cleaning"
 };
 
+const mappingStages = {
+    depart: "Leaving dock", observe: "Scanning", travel: "Moving to viewpoint", search: "Checking for unexplored areas"
+};
+
 const wheelWarnings = {
     left: "No movement detected at the left wheel · Check for obstructions before resuming",
     right: "No movement detected at the right wheel · Check for obstructions before resuming",
@@ -61,6 +65,7 @@ type Report = null | {stale: true} | {
         localMinute: number | null;
     };
     timer?: {fan: string | null; slot: number | null; floorId: string | null; ticket: string | null};
+    exploration?: {stage: keyof typeof mappingStages; visited: number; skipped: number; floorCm2: number};
     spot?: {mapped: boolean};
     recoveryRequired?: boolean;
     statistics?: OpenRobotHistory & {count: number};
@@ -206,6 +211,11 @@ const OpenRobotStatus = (): React.ReactElement | null => {
             )}
             {job?.kind === "idle" && data.spot && (!data.spot.mapped || dock?.contact) &&
                 <Typography variant="caption">Spot cleaning requires a mapped floor and an undocked robot.</Typography>}
+            {job?.kind === "explore" && data.exploration && <Typography variant="body2">
+                {!job.paused && data.exploration.stage !== "depart" && mappingStages[data.exploration.stage] + " · "}
+                {(data.exploration.floorCm2 / 10000).toFixed(1)} m² of floor observed · Viewpoints reached {data.exploration.visited}
+                {data.exploration.skipped > 0 && " · Skipped " + data.exploration.skipped}
+            </Typography>}
             {job?.kind === "goto" && data.navigation?.target && <Typography variant="body2">
                 Destination · {Math.hypot(data.navigation.target[0] - data.pose[0],
                     data.navigation.target[1] - data.pose[1]).toFixed(2)} m away · Cleaning tools off

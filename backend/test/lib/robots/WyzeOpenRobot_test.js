@@ -101,6 +101,16 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     const blocked = {backend: "simulated", idle: false, mission: {...mission, paused: true},
         motionFault: true, routeFault: "noPath"};
     assert.equal(decode(blocked).routeFault, "noPath");
+    const view = {stage: "travel", floorCm2: 170094, visited: 1, skipped: 0};
+    const mapping = {...blocked, mission: {...blocked.mission, kind: "explore"}, exploration: view};
+    assert.deepEqual(decode(mapping).exploration, view);
+    assert.equal(decode(mapping).routeFault, "noPath");
+    for (const change of [{skipped: 64}, {floorCm2: -1}, {visited: 1.5}, {stage: "bad"}]) {
+        assert.equal(decode({...mapping, exploration: {...view, ...change}}).exploration, undefined);
+    }
+    for (const change of [{idle: true}, {mission: mission}, {backend: "compatibility"}]) {
+        assert.equal(decode({...mapping, ...change}).exploration, undefined);
+    }
     for (const fields of [{backend: "compatibility"}, {idle: true}, {motionFault: false},
         {mission: mission}, {routeFault: "unknown"}]) {
         assert.equal(decode({...blocked, ...fields}).routeFault, undefined);
@@ -859,6 +869,24 @@ test("Valetudo drives the isolated pair through cleaning, pause, return and expl
     await mode(0);
     await until(() => robot.state.map.pixelSize === 2.5, "missing live HD map");
     assert.ok(robot.state.map.layers.some(layer => layer.type === "wall"));
+});
+
+test("Native mapping reports observed floor and stops after inspecting an open room", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 15000
+}, async t => {
+    const {robot, status, mode, until, chassis} = await startPair(t, false, true, true);
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await mode(45);
+    await until(() => status()?.exploration?.stage === "travel", "missing initial mapping move");
+    assert.ok(status().exploration.floorCm2 > 100000);
+    await mode(0);
+    await until(() => status()?.idle, "mapping did not finish");
+    assert.equal(status().exploration, undefined);
+    assert.equal(status().statistics.count, 0);
+    const stopped = chassis();
+    assert.equal(stopped.poweredToolWrites, 0);
+    assert.ok(stopped.motionCount > 0);
+    assert.deepEqual(stopped.velocity, [0, 0]);
 });
 
 test("Wyze map edits survive restore and targeted missions resume on the isolated pair", {
