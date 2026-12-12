@@ -127,4 +127,62 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     await until(() => JSON.parse(fs.readFileSync(usage)).main_brush.secs === 0, "no checkpoint");
     await until(() => status()?.frontFresh === false, "stalled scan did not expire");
     assert.equal(status().frontRangeM, null);
+    await until(() => robot.state.map.pixelSize === 2.5, "no native-resolution WVC2 raster");
+    assert.ok(robot.state.map.layers.some(layer => layer.type === "wall"));
+    const before = controller.activeDisplayGrid();
+    const size = robot.state.map.size;
+    assert.equal(before.grid.pixelSize, 5);
+    const quirks = robot.capabilities.QuirksCapability;
+    await assert.rejects(quirks.setQuirkValue("wyze_map_detail", "unknown"));
+    await quirks.setQuirkValue("wyze_map_detail", "5 cm");
+    await until(() => robot.state.map.pixelSize === 5, "no base raster after setting change");
+    assert.deepEqual(robot.state.map.size, size);
+    assert.deepEqual(controller.activeDisplayGrid(), before);
+});
+
+test("WVC2 preserves command coordinates and uses the base raster on malformed data", () => {
+    const {deflateSync} = require("node:zlib");
+    const field = (n, raw) => Buffer.concat([Buffer.from([n * 8 + 2, raw.length]), raw]);
+    const float = (n, value) => {
+        const bytes = Buffer.alloc(5);
+        bytes[0] = n * 8 + 5;
+        bytes.writeFloatLE(value, 1);
+        return bytes;
+    };
+    const header = Buffer.concat([Buffer.from([8, 1, 16, 2, 24, 2]), float(4, -1), float(5, -1),
+        float(6, -0.9), float(7, -0.9), float(8, 0.05)]);
+    const store = new ObservationStore({stockTracking: true});
+    const matrix = Buffer.alloc(22 + 16);
+    matrix.write("WVC2");
+    matrix[4] = 1;
+    matrix[5] = 2;
+    matrix.writeUInt16LE(4, 6);
+    matrix.writeUInt16LE(4, 8);
+    matrix.writeFloatLE(-1, 10);
+    matrix.writeFloatLE(-1, 14);
+    matrix.writeFloatLE(0.025, 18);
+    matrix.set([252, 253, 254, 0, 1, 2, 10, 60], 22);
+    const map = [field(3, header), field(4, field(1, Buffer.alloc(4, 1))), field(12, Buffer.from([8, 10]))];
+    const ingest = (...matrices) => {
+        const payload = deflateSync(Buffer.concat([...map, ...matrices.map(m => field(13, field(1, m)))]));
+        store.ingestFrame({selector: 3, payload});
+        return store.snapshot().stockMap;
+    };
+    const base = ingest();
+    const hd = ingest(matrix);
+    assert.deepEqual(hd.grid, base.grid);
+    assert.equal(hd.raster.pixelSize, 2.5);
+    assert.deepEqual(hd.raster.size, {x: 10, y: 10});
+    assert.deepEqual(hd.raster.layers.find(l => l.type === "wall").compressedPixels, [0, 3, 3]);
+    assert.equal(hd.raster.layers.find(l => l.type === "segment").metaData.segmentId, "10");
+    assert.equal(hd.raster.coverage.markedAreaCm2, 12.5);
+    for (const offset of [0, 4, 5, 6, 8, 10, 14, 18, 22]) {
+        const bad = Buffer.from(matrix);
+        bad[offset] = 129;
+        assert.deepEqual(ingest(bad).raster, base.raster);
+    }
+    assert.deepEqual(ingest(matrix, matrix).raster, base.raster);
+    assert.deepEqual(ingest(matrix.subarray(0, -1)).raster, base.raster);
+    store.preferHighDetail = false;
+    assert.deepEqual(ingest(matrix).raster, base.raster);
 });

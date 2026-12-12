@@ -190,7 +190,7 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
     const stock = stockTracking && selector !== 17;
     const walls = liveRestrictions();
     const top = scanMapFields(buffer, stock ? STOCK_MAP_WIRES : MAP_WIRES, budget, selector !== 17 ?
-        {optionalFields: stock ? [6, 7, 8] : [6], wallReader: walls.read, optionalRepeated: stockRooms ? {field: 12, read: stockRooms.read} : undefined} : undefined);
+        {optionalFields: stock ? [6, 7, 8, 13] : [6], wallReader: walls.read, optionalRepeated: stockRooms ? {field: 12, read: stockRooms.read} : undefined} : undefined);
     if (attempt) attempt.failureStage = "header";
     if (!top[3]) throw new Error("Missing map header");
     const header = scanMapFields(top[3], HEADER_WIRES, budget);
@@ -230,7 +230,7 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
         } catch { /* Omit malformed dock telemetry. */ }
     }
     return {id, type: top[1] ?? null, width, height, minX, minY, maxX, maxY, resolution, pixels, robot,
-        path: top[6], restrictions: walls.result(), dock, hasPoseReport: Object.hasOwn(top, 8), stockRoomIds: stockRooms?.ids()};
+        path: top[6], matrix: top[13], restrictions: walls.result(), dock, hasPoseReport: Object.hasOwn(top, 8), stockRoomIds: stockRooms?.ids()};
 }
 
 function checkProjectionBudget({width, height, resolution, pixels}, {floor, wall}) {
@@ -281,6 +281,7 @@ class ObservationStore {
     #position = null;
     #map = null;
     #stockMap = null;
+    preferHighDetail = true;
     #lastReportedMapId = null;
     #projection;
     #mapsEnabled;
@@ -429,7 +430,7 @@ class ObservationStore {
         const foreignFloor = this.#stockTracking && reportedId !== null && decoded.id > 0 && decoded.id !== reportedId &&
             previousStock && (previousStock.mapId === reportedId || previousStock.mapId === 0);
         if (!foreignFloor) {
-            this.#stockMap = stockMapReport(decoded, selector, this.#session, receivedAt, scanMapFields, this.#stockTracking);
+            this.#stockMap = stockMapReport(decoded, selector, this.#session, receivedAt, scanMapFields, this.#stockTracking, this.preferHighDetail);
         }
         const stockMapChanged = previousStock !== this.#stockMap;
         if (stockOnly) return {kind: this.#captureEnabled ? "map-capture" : "stock-map",

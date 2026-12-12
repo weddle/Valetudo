@@ -134,6 +134,15 @@ class RuntimeController extends EventEmitter {
         return this.#maskedMaintenance.value;
     }
 
+    get mapDetail() {
+        return this.#store.preferHighDetail === false ? '5 cm' : 'Automatic';
+    }
+
+    set mapDetail(value) {
+        if (!['Automatic', '5 cm'].includes(value)) throw new TypeError('Unknown map detail setting');
+        this.#store.preferHighDetail = value === 'Automatic';
+    }
+
     openRobotSnapshot() {
         return OpenRobot.current(this.#session, performance.now());
     }

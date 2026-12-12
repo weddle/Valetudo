@@ -396,7 +396,19 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeMappingPass(this, this.#submit));
             this.registerCapability(new QuirksCapability({
                 robot: this,
-                quirks: [new WyzeActiveMapQuirk(this.#submit, () => this.#controller.mapSnapshot())]
+                quirks: [
+                    new WyzeActiveMapQuirk(this.#submit, () => this.#controller.mapSnapshot()),
+                    new Quirk({
+                        id: "wyze_map_detail",
+                        title: "Live map detail",
+                        description: "Automatic uses 2.5 cm Open Robot detail when available. The 5 cm base layer uses less memory. Applies on the next live map for this session.",
+                        options: ["Automatic", "5 cm"],
+                        getter: async () => this.#controller.mapDetail,
+                        setter: async value => {
+                            this.#controller.mapDetail = value;
+                        }
+                    })
+                ]
             }));
             this.registerCapability(new LinuxWifiScanCapability({robot: this, networkInterface: "wlan0"}));
             this.registerCapability(new WyzeWifiConfigurationCapability({robot: this, networkInterface: "wlan0", testRollback: !wifiPersist, testRollbackSeconds: 90}));

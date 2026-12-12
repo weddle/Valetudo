@@ -60,6 +60,8 @@ This guide covers reversible, cloud-free Valetudo installation on the Wyze Robot
 
 When paired with [Open Robot userspace firmware](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/11-wyze-open-robot.md), the existing Controls view can show motor configuration, sensor coverage, contact and fault reports, wheel odometry and corrected map pose. Enable the optional `--open-robot` status report only on a matching Rust Everest and RobotApp pair. The Valetudo interface cannot arm the motors. The status view is advisory and can lag behind the robot.
 
+Under **Robot Settings → Quirks → Live map detail**, Automatic displays the 2.5 cm WVC2 layer when present. Select 5 cm to reduce display processing on a small device. The choice applies to the next map received and resets when Valetudo restarts. Leave Everest on its default stock export so both grids are available. Changing detail keeps the same physical dimensions, virtual restrictions and command coordinates. The high-detail layer groups walls, cliff returns and bumper contacts as obstacles.
+
 The consumable controls use minute estimates from the current Open Robot session when available. A new firmware state directory starts at zero. The stock INI is untouched. The reports expire after 2.5 seconds without an update. Stock systems do not need the optional report.
 
 ## Reverting to Stock

@@ -98,13 +98,19 @@ function stockRoomCollector(scanFields) {
 // stock writers use the same palette, but the selectors cannot distinguish
 // live from replay. These display labels do not verify room identity,
 // coverage, or geometry for commands. No guessed walls or RGB.
-function projectStockRaster(pixels, grid, roomIds) {
+function projectStockRaster(pixels, grid, roomIds, semantic = false) {
     const createLayer = (type, metaData) => ({type, metaData, compressedPixels: [], count: 0,
         sumX: 0, sumY: 0, minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity});
     const floor = createLayer("floor", {});
     const layers = [floor];
     const byByte = Array(256).fill(null);
     byByte[1] = byByte[2] = floor;
+    if (semantic) {
+        const wall = createLayer("wall", {});
+        layers.push(wall);
+        // Bumper contacts, cliff returns and laser obstacles are all non-floor.
+        byByte[252] = byByte[253] = byByte[254] = wall;
+    }
     const coveredByte = new Uint8Array(256);
     // insertArea writes the low byte of the ID. An out-of-domain ID never
     // creates a segment, but can conflict with an eligible room byte or
@@ -158,12 +164,37 @@ function projectStockRaster(pixels, grid, roomIds) {
     return Object.freeze({size: Object.freeze({x: widthCm, y: heightCm}), pixelSize, orientation: ORIENTATION,
         layers: Object.freeze(projected),
         ...(coveredCells ? {coverage: Object.freeze({markedAreaCm2: coveredCells * pixelSize ** 2,
-            source: "stock-raster", sourceFreshness: "unverified"})} : {})});
+            source: semantic ? "open-robot-raster" : "stock-raster", sourceFreshness: "unverified"})} : {})});
+}
+
+// Project only a complete WVC2 v1 sidecar registered to this packet's 5 cm
+// base grid. Never change the command grid, entity coordinates or map identity.
+function projectHighDetail(map, grid, scanFields) {
+    if (!map.matrix || grid.pixelSize !== 5) return null;
+    let matrix;
+    try {
+        matrix = scanFields(map.matrix, {1: 2}, {remaining: 4})[1];
+    } catch {
+        return null;
+    }
+    const width = grid.width * 2, height = grid.height * 2;
+    const cells = width * height;
+    if (cells > 720000 || matrix?.length !== 22 + cells ||
+        matrix.readUInt32LE(0) !== 0x32435657 || matrix[4] !== 1 || matrix[5] !== 2 ||
+        matrix.readUInt16LE(6) !== width || matrix.readUInt16LE(8) !== height ||
+        matrix.readFloatLE(10) !== grid.minX || matrix.readFloatLE(14) !== grid.minY ||
+        matrix.readFloatLE(18) !== Math.fround(0.025)) return null;
+    const pixels = matrix.subarray(22);
+    for (let i = 0; i < pixels.length; i++) {
+        const b = pixels[i];
+        if (b > 2 && !(b >= 10 && b <= 109) && !(b >= 252 && b <= 254)) return null;
+    }
+    return projectStockRaster(pixels, {...grid, width, height, pixelSize: 2.5}, map.stockRoomIds, true);
 }
 
 // Consume already validated RobotMap data from ObservationStore's single inflate
 // and field scan. Neither raw raster storage nor the inflated slab is retained.
-function stockMapReport(map, selector, session, receivedAt, scanFields, stockTracking) {
+function stockMapReport(map, selector, session, receivedAt, scanFields, stockTracking, preferHighDetail = true) {
     // Zero is explicitly emitted by the stock live worker when no metadata
     // ID is available (0x24dfdc), and by the result exporter when its saved
     // ID guard fails. It can display its own grid but cannot bind to a floor.
@@ -179,7 +210,8 @@ function stockMapReport(map, selector, session, receivedAt, scanFields, stockTra
     // freshness: a clean-result replay may substitute a dock-derived pose.
     const pose = map.robot ? displayPoint(grid, map.robot[0], map.robot[1]) : null;
     const dock = map.dock ? displayPoint(grid, map.dock[0], map.dock[1]) : null;
-    const raster = stockTracking ? projectStockRaster(map.pixels, grid, map.stockRoomIds) : undefined;
+    const hd = stockTracking && preferHighDetail ? projectHighDetail(map, grid, scanFields) : null;
+    const raster = hd ?? (stockTracking ? projectStockRaster(map.pixels, grid, map.stockRoomIds) : undefined);
     return Object.freeze({mapId: map.id, selector, session, receivedAt, grid: header, restrictions: map.restrictions, orientation: ORIENTATION,
         provenance: "ambiguous", sourceFreshness: "unverified", path, pose, ...(stockTracking ? {raster, dock, hasDockCoordinates: map.dock !== undefined, hasPoseReport: map.hasPoseReport} : {})});
 }
