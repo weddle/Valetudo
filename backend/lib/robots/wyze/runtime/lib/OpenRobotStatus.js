@@ -47,7 +47,12 @@ function validRequest(request) {
         return Object.keys(request).length === 4 && validRequestId(request.floorId);
     }
     const named = ["save", "rename"].includes(request.action);
-    return Object.keys(request).length === (named ? 4 : 3) && (!named || validName(request.name));
+    const guarded = Object.hasOwn(request, "expectedRevision");
+    if (guarded && (!["save", "rename", "restore", "delete"].includes(request.action) ||
+        !(validRequestId(request.expectedRevision) || request.action === "save" && request.expectedRevision === "empty"))) {
+        return false;
+    }
+    return Object.keys(request).length === (named ? 4 : 3) + Number(guarded) && (!named || validName(request.name));
 }
 
 function catalog(floors, native) {
@@ -57,11 +62,14 @@ function catalog(floors, native) {
         !(floors.result === "idle" ? floors.requestId === null : validRequestId(floors.requestId))) {
         return null;
     }
+    const revisions = native && floors.revisions && typeof floors.revisions === "object" && !Array.isArray(floors.revisions) &&
+        Object.entries(floors.revisions).every(([slot, id]) => Object.hasOwn(floors.slots, slot) && validRequestId(id));
     const choice = floors.startup;
     const startup = native && choice && typeof choice.failed === "boolean" &&
         (choice.slot === null || (Number.isInteger(choice.slot) && choice.slot >= 1 && choice.slot <= 5));
     return Object.freeze({
         ...(startup ? {startup: Object.freeze({slot: choice.slot, failed: choice.failed})} : {}),
+        ...(revisions ? {revisions: Object.freeze(floors.revisions)} : {}),
         slots: Object.freeze(floors.slots),
         requestId: floors.requestId,
         result: floors.result

@@ -40,6 +40,7 @@ const {createMapTransform} = require("./runtime/features/maps/geometry.cjs");
 const {validStockVersion} = require("./runtime/features/device-info/stock-version.cjs");
 const {mountWyzeExtensionRoutes} = require("./WyzeExtensionRoutes");
 const WyzeTotalStatisticsCapability = require("./WyzeTotalStatisticsCapability");
+const WyzeMapSnapshotCapability = require("./WyzeMapSnapshotCapability");
 const WyzeBasicControlCapability = require("./WyzeBasicControlCapability");
 
 const {VALUE} = StatusStateAttribute;
@@ -452,6 +453,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeMapSegmentation(this, this.#submit));
             if (this.#localRuntime) {
                 this.registerCapability(new WyzeGoTo(this, this.#submit));
+                this.registerCapability(new WyzeMapSnapshotCapability(this,
+                    () => this.#controller.openRobotSnapshot?.(), this.#submit));
             }
             this.registerCapability(new WyzeZoneCleaning(this, this.#submit, getGrid));
             this.registerCapability(new WyzeMapSegmentRename(this, this.#submit, getGrid));

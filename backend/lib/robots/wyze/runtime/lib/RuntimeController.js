@@ -412,6 +412,13 @@ class RuntimeController extends EventEmitter {
                 if (!params || Object.hasOwn(params, 'requestId')) throw new TypeError('Invalid operation');
                 const request = {...params, requestId: randomUUID().replace(/-/g, '')};
                 if (!OpenRobot.validRequest(request)) throw new TypeError('Invalid floor request');
+                if (request.expectedRevision !== undefined) {
+                    const {revisions, slots} = current.floors;
+                    const expected = Object.hasOwn(slots, request.slot) ? revisions?.[request.slot] : 'empty';
+                    if (!revisions || expected !== request.expectedRevision) {
+                        throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'The saved floor has changed');
+                    }
+                }
                 const startup = current.floors.startup;
                 if (['pin', 'unpin'].includes(request.action) && !startup) {
                     throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Startup floor storage unavailable');

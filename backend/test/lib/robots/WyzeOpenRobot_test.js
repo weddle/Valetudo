@@ -82,6 +82,16 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     assert.deepEqual(reportWithStartup(failed).floors.startup, failed);
     assert.equal(reportWithStartup(failed).recoveryRequired, true);
     assert.equal(reportWithStartup(failed, "compatibility").floors.startup, undefined);
+    const revisions = (values, backend = "simulated") => decode({
+        backend: backend, idle: true, localizing: false,
+        floors: {slots: {1: "Home"}, revisions: values, requestId: null, result: "idle"}
+    }).floors.revisions;
+    assert.deepEqual(revisions({1: id}), {1: id});
+    assert.deepEqual(revisions({}), {});
+    assert.equal(revisions({1: id}, "compatibility"), undefined);
+    for (const invalid of [[], {2: id}, {1: 1234}, {1: "x"}, null]) {
+        assert.equal(revisions(invalid), undefined);
+    }
     for (const malformed of [{slot: 0, failed: false}, {slot: 6, failed: false}, {slot: 2, failed: 1}]) {
         assert.equal(reportWithStartup(malformed).floors.startup, undefined);
     }
@@ -130,6 +140,34 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
 });
 
 const bin = process.env.OPEN_ROBOT_BIN;
+test("Map snapshots bind the slot and revision independently of floor names", async () => {
+    const Snapshots = require("../../../lib/robots/wyze/WyzeMapSnapshotCapability");
+    const id = "0".repeat(32);
+    const first = "1-" + id;
+    const slots = {1: "Lab", 2: "Lab", 3: "Legacy"};
+    let report = {idle: true, telemetryFresh: true, floors: {slots: slots, revisions: {1: id, 2: "a".repeat(32)}}};
+    const calls = [];
+    const cap = new Snapshots({}, () => report, async (operation, request) => {
+        calls.push({operation: operation, request: request});
+        return {result: "invalid"};
+    });
+    const list = await cap.getSnapshots();
+    assert.deepEqual(list.map(s => s.id), [first, "2-" + "a".repeat(32)]);
+    assert.equal(list[0].metaData.name, "Lab");
+    assert.equal(list[1].metaData.openRobot.slot, 2);
+    for (const wrong of ["2-" + id, "3-" + id, id, [first], null]) {
+        await assert.rejects(cap.restoreSnapshot({id: wrong}), /unavailable/);
+    }
+    report.idle = false;
+    await assert.rejects(cap.restoreSnapshot(list[0]), /idle/);
+    report.idle = true;
+    await assert.rejects(cap.restoreSnapshot(list[0]), /could not restore/);
+    assert.deepEqual(calls, [{operation: "openRobotFloor",
+        request: {action: "restore", expectedRevision: id, slot: 1}}]);
+    report = {stale: true};
+    await assert.rejects(cap.getSnapshots(), /unavailable/);
+});
+
 test("local totals expire with the report and cannot cross connections", async () => {
     const totals = {storage: "memory", count: 0, toolMs: 0, areaCm2: 0, recent: []};
     const session = {phase: "connected", openRobot: {report: {statistics: totals}, until: 100}};
@@ -207,6 +245,7 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     await until(() => status()?.version === 1, "missing Open Robot report");
     assert.equal(status().armed, false);
     assert.equal(robot.capabilities.GoToLocationCapability, undefined);
+    assert.equal(robot.capabilities.MapSnapshotCapability, undefined);
     assert.equal(status().telemetryFresh, false);
     assert.equal(status().usageMinutes.main_brush, 61);
 
@@ -1009,6 +1048,9 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     await api(spot, {}, "POST", 409);
     assert.deepEqual(first.floors.slots, {});
     const caps = "robot/capabilities/";
+    const snapshots = caps + "MapSnapshotCapability";
+    assert.ok(capabilities.includes("MapSnapshotCapability"));
+    assert.deepEqual(await api(snapshots), []);
     const basic = action => api(caps + "BasicControlCapability", {action: action});
     await api(caps + "LocateCapability", {action: "locate"});
     const located = await untilStatus(s => s.audio?.result === "simulated");
@@ -1083,6 +1125,9 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     const saved = await untilStatus(s => s.floors.slots[1] === "Lab" && s.timer?.ticket);
     assert.equal(saved.timer.slot, 1);
     assert.match(saved.timer.floorId, /^[a-f0-9]{32}$/u);
+    const [original] = await api(snapshots);
+    assert.equal(original.id, "1-" + saved.timer.floorId);
+    assert.equal(original.metaData.name, "Lab");
     await api("timers", {...timer, enabled: true}, "POST", 409);
     const floors = "robot/wyze/open-robot/floors";
     assert.deepEqual(saved.floors.startup, {slot: null, failed: false});
@@ -1113,6 +1158,18 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     await api("timers/" + bound.id, bound, "PUT", 409);
     await api("timers/" + bound.id, {...bound, enabled: false});
     await api("timers/" + bound.id, undefined, "DELETE");
+    const [replacement] = await api(snapshots);
+    assert.notEqual(replacement.id, original.id);
+    await api(snapshots, {action: "restore", id: original.id}, "PUT", 500);
+    await api(floors, {action: "delete", slot: 1, expectedRevision: saved.timer.floorId}, "POST", 409);
+    await api(floors, {action: "rename", slot: 1, name: "Hall", expectedRevision: replacement.id.slice(2)}, "POST");
+    const [renamed] = await api(snapshots);
+    assert.equal(renamed.id, replacement.id);
+    assert.equal(renamed.metaData.name, "Hall");
+    await api(floors, {action: "new", slot: 1}, "POST");
+    await untilStatus(s => s.idle && s.timer?.floorId === null);
+    await api(snapshots, {action: "restore", id: renamed.id});
+    await untilStatus(s => s.idle && !s.localizing && s.timer?.floorId === renamed.id.slice(2));
     await basic("home");
     await untilStatus(s => s.mission?.kind === "return");
     await basic("stop");

@@ -8,6 +8,7 @@ import {valetudoAPI} from "../api";
 
 export interface FloorCatalog {
     slots: Record<number, string>;
+    revisions?: Record<number, string>;
     startup?: {slot: number | null; failed: boolean};
     result: "idle" | "ok" | "busy" | "storage" | "invalid" | "unavailable" | "pending";
 }
@@ -42,6 +43,9 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
     const hasStartup = !!(startup?.slot || startup?.failed);
     const protectedSlot = hasStartup && (!startup?.slot || startup.slot === slot);
     const existing = catalog.slots[slot];
+    const selected = catalog.revisions && (existing ? catalog.revisions[slot] : "empty");
+    const guarded = (op: Action) => ["save", "restore", "rename", "delete"].includes(op);
+    const changed = action && guarded(action) && revision !== selected;
     const named = action === "save" || action === "rename";
     const request = useMutation({
         mutationFn: async (command: Action) => {
@@ -49,11 +53,13 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
                 slot: slot,
                 action: command,
                 ...(command === "pin" ? {floorId: revision} : {}),
+                ...(guarded(command) && revision ? {expectedRevision: revision} : {}),
                 ...(command === "save" || command === "rename" ? {name: name.trim()} : {})
             }, {timeout: 14000});
             return data;
         },
         retry: false,
+        networkMode: "always",
         onSettled: async () => {
             await client.invalidateQueries({queryKey: ["wyze_open_robot"]});
         }
@@ -119,7 +125,7 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
                         color={op === "delete" ? "error" : "primary"}
                         onClick={() => {
                             setName(existing ?? `Floor ${slot}`);
-                            setRevision(active?.floorId);
+                            setRevision(op === "pin" ? active?.floorId : selected);
                             setAction(op);
                         }}>
                         {actions[op]}
@@ -135,14 +141,15 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
             <Dialog open={!!action} onClose={() => setAction(undefined)}>
                 <DialogTitle>{action && actions[action]}</DialogTitle>
                 <DialogContent>
-                    <DialogContentText>{action && explain[action]}</DialogContentText>
+                    <DialogContentText>{changed ? "This slot has changed. Close the dialog and check the saved floor." :
+                        action && explain[action]}</DialogContentText>
                     {named && <TextField autoFocus fullWidth margin="normal" label="Floor name" value={name}
                         onChange={e => setName(e.target.value)}/>}
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setAction(undefined)}>Cancel</Button>
                     <Button color={action === "delete" ? "error" : "primary"}
-                        disabled={!action || disabled(action) || (named && (!name.trim() ||
+                        disabled={!action || changed || disabled(action) || (named && (!name.trim() ||
                             new TextEncoder().encode(name.trim()).length > 128))}
                         onClick={() => {
                             if (action) {
