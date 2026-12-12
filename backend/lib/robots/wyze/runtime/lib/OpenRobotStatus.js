@@ -1,5 +1,6 @@
 "use strict";
 
+const Navigation = require("./OpenRobotNavigation");
 const Timer = require("./OpenRobotTimer");
 const {decodeUtf8} = require("./StrictUtf8");
 const SELECTOR = 0x4f520001;
@@ -68,7 +69,7 @@ function catalog(floors, native) {
 }
 
 function mission(value) {
-    if (!["idle", "clean", "rooms", "zones", "explore", "return"].includes(value?.kind) ||
+    if (!["idle", "clean", "rooms", "zones", "explore", "return", "goto"].includes(value?.kind) ||
         typeof value.paused !== "boolean" || (value.kind === "idle" && value.paused) ||
         !["cleanedCm2", "toolSeconds", "waypointsDone", "waypointsTotal"].every(key =>
             Number.isSafeInteger(value[key]) && value[key] >= 0 && value[key] <= 0xffffffff) ||
@@ -189,6 +190,7 @@ function decode(payload) {
     const dock = r.telemetryFresh && docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
     const audio = native && audioStatus(r.audio, r.backend);
+    const navigation = native && Navigation.decode(r.navigation);
     const timer = native && Timer.decode(r.timer);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
@@ -206,6 +208,7 @@ function decode(payload) {
         ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
             {dustbinInstalled: r.dustbinInstalled} : {}),
         ...(audio ? {audio: audio} : {}),
+        ...(navigation ? {navigation: navigation} : {}),
         ...(timer ? {timer: timer} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),

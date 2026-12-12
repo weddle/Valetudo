@@ -3,6 +3,7 @@
 const { EventEmitter } = require('node:events');
 const OpenRobot = require('./OpenRobotStatus');
 const Timer = require('./OpenRobotTimer');
+const Navigation = require('./OpenRobotNavigation');
 const { Socket } = require('node:net');
 const { isMaintenanceCommand } = require('../features/maintenance/commands.cjs');
 const { requestMapId } = require('../features/maps/wire.cjs');
@@ -45,6 +46,9 @@ function permittedCommand(message, allowNativeWrites, bookingPolicy) {
     if (message.cmd === 'app_alive' || message.cmd === 'get_status') return exact('cmd');
     if (message.cmd === 'open_robot_locate') {
         return allowNativeWrites && exact('cmd', 'request') && OpenRobot.validLocate(message.request);
+    }
+    if (message.cmd === 'open_robot_goto') {
+        return allowNativeWrites && exact('cmd', 'request') && Navigation.validRequest(message.request);
     }
     if (message.cmd === 'open_robot_timer') {
         return allowNativeWrites && exact('cmd', 'request') && Timer.validRequest(message.request);

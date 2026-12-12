@@ -72,6 +72,16 @@ With the matching native hardwared and robotd pair, **Statistics** shows cumulat
 
 The robot retains five summaries plus totals when configured with a state directory. Without one, the totals cover the current session. Clock readings before 2020 display as unknown. The robot never stores a map or a room name in the cleaning history. A consumable reset leaves these totals unchanged.
 
+### Go To
+
+With a matching Open Robot pair and an active map, use **Go To** on the map to select a known patch of floor. Start undocked with a verified position. The robot marks the destination and reports remaining distance under Controls. It travels with the cleaning tools off and stops at the destination. Use Pause and Start to interrupt and continue a trip. Stop cancels it. If a contact or other fault prevents a resume, inspect the cause, check the position, then stop and select another reachable point. Starting a clean or mapping pass while a destination is active is blocked.
+
+### Isolated Open Robot checks
+
+Set `VALETUDO_BIND_LOCALHOST=1` before starting Valetudo to restrict HTTP to 127.0.0.1. This setting applies to the listener only. Configure MQTT, NTP, advertisements and the updater separately. A non-embedded instance using the Open Robot socket (`.../wyze.sock`) omits Wi-Fi scan and configuration controls so they cannot operate on the development computer. Local Locate and Speaker Test requests go through the robot's quiet-hours policy. Simulated completion produces no sound.
+
+See [ARMv7 validation](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/15-arm-validation.md) for the isolated packaging test. The stock installation steps above use the legacy socket and do not launch the native pair.
+
 ## Reverting to Stock
 
 ```sh
@@ -81,9 +91,3 @@ rm -f /etc/init.d/valetudo /etc/valetudo/start
 rm -f /overlay/usr/sbin/wyzeIOTserver
 sync && reboot
 ```
-
-### Isolated Open Robot checks
-
-Set `VALETUDO_BIND_LOCALHOST=1` before starting Valetudo to restrict HTTP to 127.0.0.1. This setting applies to the listener only. Configure MQTT, NTP, advertisements and the updater separately. A non-embedded instance using the Open Robot socket (`.../wyze.sock`) omits Wi-Fi scan and configuration controls so they cannot operate on the development computer. Local Locate and Speaker Test requests go through the robot's quiet-hours policy. Simulated completion produces no sound.
-
-See [ARMv7 validation](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/15-arm-validation.md) for the isolated packaging test. The stock installation steps above use the legacy socket and do not launch the native pair.

@@ -16,6 +16,7 @@ const { MAX_COMPRESSED_MAP_BYTES } = require('./ObservationStore');
 
 const OpenRobot = require('./OpenRobotStatus');
 const Timer = require('./OpenRobotTimer');
+const Navigation = require('./OpenRobotNavigation');
 
 const APP_ALIVE = Object.freeze({ cmd: 'app_alive' });
 const GET_STATUS = Object.freeze({ cmd: 'get_status' });
@@ -181,11 +182,11 @@ class RuntimeController extends EventEmitter {
     }
     mapSnapshot() { return this.#session?.maps?.snapshot(performance.now()) ?? null; }
 
-    activeDisplayGrid() {
+    activeDisplayGrid(liveOnly = false) {
         const s = this.#session;
         if (!s || s.phase !== 'connected') return null;
         const {saved, native} = this.#trackingDisplay(s);
-        const display = native ?? saved;
+        const display = liveOnly ? native : native ?? saved;
         if (!display?.grid) return null;
         const grid = savedGrid(display.grid);
         if (!grid) return null;
@@ -344,6 +345,31 @@ class RuntimeController extends EventEmitter {
                 message = {cmd: 'open_robot_locate', request: {requestId: randomUUID().replace(/-/g, '')}};
                 break;
             }
+            case 'openRobotGoTo':
+            case 'openRobotResumeGoTo': {
+                nativeWrite = true;
+                const current = this.openRobotSnapshot();
+                this.#checkMotion(false);
+                if (!current?.navigation || !current.timer?.ticket || current.dock?.contact !== false ||
+                    current.floors?.result === 'pending') {
+                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Go To requires a ready, undocked robot and a current floor');
+                }
+                if (['openRobotGoTo', 'openRobotResumeGoTo', 'openRobotTimer', 'openRobotFloor'].some(k => s.waiters.has(k))) {
+                    throw failure('ERR_RUNTIME_BUSY', 'A navigation or floor request is pending');
+                }
+                const resume = operation === 'openRobotResumeGoTo';
+                if (resume ? (params !== undefined || !current.mission?.paused || current.mission.kind !== 'goto' ||
+                    !current.navigation.target) : !current.idle) {
+                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Stop the current task before selecting a destination');
+                }
+                const action = resume ? {kind: 'resume', target: current.navigation.target} :
+                    Navigation.start(this.activeDisplayGrid(true)?.grid, params);
+                const request = {requestId: randomUUID().replace(/-/g, ''), ticket: current.timer.ticket,
+                    floorId: current.timer.floorId, action};
+                if (!Navigation.validRequest(request)) throw new TypeError('Invalid destination');
+                message = {cmd: 'open_robot_goto', request};
+                break;
+            }
             case 'openRobotTimer': {
                 nativeWrite = true;
                 const current = this.openRobotSnapshot();
@@ -406,7 +432,25 @@ class RuntimeController extends EventEmitter {
             throw failure('ERR_RUNTIME_NATIVE_WRITES_DISABLED', 'Native data writes are disabled');
         }
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
-        if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) this.#checkMotion(false);
+        if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) {
+            this.#checkMotion(false);
+            if (this.openRobotSnapshot()?.mission?.kind === 'goto') {
+                throw failure('ERR_RUNTIME_BUSY', 'Stop Go To before starting a new task');
+            }
+        }
+        if (['openRobotFloor', 'openRobotTimer'].includes(operation) &&
+            (s.waiters.has('openRobotGoTo') || s.waiters.has('openRobotResumeGoTo'))) {
+            throw failure('ERR_RUNTIME_BUSY', 'Go To request pending');
+        }
+        if (operation === 'openRobotGoTo' || operation === 'openRobotResumeGoTo') {
+            if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
+            const ack = await this.#read(s, message, operation, 4500);
+            if (ack.result !== 'started') {
+                throw failure('ERR_RUNTIME_NAVIGATION', ack.result === 'route' ?
+                    'Choose a reachable point on mapped floor' : 'Go To refused: ' + ack.result);
+            }
+            return ack;
+        }
         if (operation === 'openRobotAudio') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             const ack = await this.#read(s, message, operation, 7000);
@@ -601,6 +645,14 @@ class RuntimeController extends EventEmitter {
         if (action === 'start' && [31, 37].includes(mode)) {
             throw failure('ERR_RUNTIME_ACTION', 'End this paused mission before starting a new clean');
         }
+        if (action === 'start' || action === 'resume') {
+            const job = this.openRobotSnapshot()?.mission;
+            if (job?.kind === 'goto') {
+                if (!job.paused) throw failure('ERR_RUNTIME_BUSY', 'Go To already running');
+                await this.submit('openRobotResumeGoTo');
+                return Object.freeze({status: 'sent-unconfirmed', action});
+            }
+        }
         let message = CONTROL[action];
         // The stock pause code is shared by cleaning and return. Only a fresh
         // Open Robot report can distinguish a paused trip to the charger.
@@ -709,6 +761,10 @@ class RuntimeController extends EventEmitter {
             const report = OpenRobot.decode(frame.payload);
             // A stale connection must never fall back to generic timer starts.
             if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
+            const point = s.waiters.get('openRobotGoTo') ?? s.waiters.get('openRobotResumeGoTo');
+            if (point && report?.navigation?.requestId === point.requestId) {
+                point.observation.resolve(report.navigation);
+            }
             const speaker = s.waiters.get('openRobotAudio');
             if (speaker && report?.audio?.requestId === speaker.requestId && report.audio.result !== 'pending') {
                 speaker.observation.resolve(report.audio);
@@ -722,7 +778,19 @@ class RuntimeController extends EventEmitter {
                 waiter.observation.resolve(report.floors);
             }
             if (report || s.openRobot) {
+                const previous = s.openRobot?.report?.navigation?.target;
+                const next = report?.navigation?.target;
                 s.openRobot = {report, receivedAt: Date.now(), until: performance.now() + OpenRobot.MAX_AGE_MS};
+                clearTimeout(s.targetExpiry);
+                if (next) {
+                    s.targetExpiry = setTimeout(() => {
+                        if (this.#session === s && s.phase === 'connected') this.emit('observation', this.snapshot());
+                    }, OpenRobot.MAX_AGE_MS + 1);
+                    s.targetExpiry.unref();
+                }
+                if (s.phase === 'connected' && (previous?.[0] !== next?.[0] || previous?.[1] !== next?.[1])) {
+                    this.emit('observation', this.snapshot());
+                }
             }
             return;
         }
@@ -881,6 +949,7 @@ class RuntimeController extends EventEmitter {
         clearInterval(s.timer);
         clearInterval(s.positionPoll);
         clearTimeout(s.stockMapExpiry);
+        clearTimeout(s.targetExpiry);
         clearTimeout(s.positionExpiry);
         s.stockPose = null;
         this.#store.resetSession();

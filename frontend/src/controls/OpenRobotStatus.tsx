@@ -8,7 +8,7 @@ import OpenRobotFloors, {FloorCatalog} from "./OpenRobotFloors";
 type Pose = [number, number, number];
 const missionNames = {
     idle: "Idle", clean: "Whole-home cleaning", rooms: "Room cleaning", zones: "Zone cleaning",
-    explore: "Mapping", return: "Returning to dock"
+    explore: "Mapping", return: "Returning to dock", goto: "Going to destination"
 };
 
 const wheelWarnings = {
@@ -61,6 +61,7 @@ type Report = null | {stale: true} | {
     timer?: {fan: string | null; slot: number | null; floorId: string | null};
     recoveryRequired?: boolean;
     statistics?: OpenRobotHistory & {count: number};
+    navigation?: {target: [number, number] | null; outcome: "arrived" | "cancelled" | null};
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -150,6 +151,13 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {missionNames[job.kind]}{job.paused && " · Paused"}
                 {job.waypointsTotal > 0 && ["clean", "zones", "rooms"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
+            </Typography>}
+            {job?.kind === "goto" && data.navigation?.target && <Typography variant="body2">
+                Destination · {Math.hypot(data.navigation.target[0] - data.pose[0],
+                    data.navigation.target[1] - data.pose[1]).toFixed(2)} m away · Cleaning tools off
+            </Typography>}
+            {job?.kind === "idle" && data.navigation?.outcome === "arrived" && <Typography variant="body2">
+                Reached destination
             </Typography>}
             {data.timer?.fan && <Typography variant="body2">
                 Timer fan speed · {data.timer.fan} · This run only

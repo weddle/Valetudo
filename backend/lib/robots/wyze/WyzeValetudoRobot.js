@@ -15,6 +15,7 @@ const CombinedVirtualRestrictionsCapability = require("../../core/capabilities/C
 const ConsumableMonitoringCapability = require("../../core/capabilities/ConsumableMonitoringCapability");
 const CurrentStatisticsCapability = require("../../core/capabilities/CurrentStatisticsCapability");
 const DoNotDisturbCapability = require("../../core/capabilities/DoNotDisturbCapability");
+const GoToLocationCapability = require("../../core/capabilities/GoToLocationCapability");
 const LocateCapability = require("../../core/capabilities/LocateCapability");
 const SpeakerTestCapability = require("../../core/capabilities/SpeakerTestCapability");
 const MapSegmentationCapability = require("../../core/capabilities/MapSegmentationCapability");
@@ -209,6 +210,17 @@ class WyzeMapSegmentation extends MapSegmentationCapability {
         }
         const roomsId = Array.from(segments, nativeRoomId);
         await this.submit("cleanRooms", {roomsId});
+    }
+}
+
+class WyzeGoTo extends GoToLocationCapability {
+    constructor(robot, submit) {
+        super({robot});
+        this.submit = submit;
+    }
+
+    async goTo(location) {
+        await this.submit("openRobotGoTo", location?.coordinates);
     }
 }
 
@@ -438,6 +450,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeLocate(this, play));
             this.registerCapability(new WyzeSpeakerTest(this, play));
             this.registerCapability(new WyzeMapSegmentation(this, this.#submit));
+            if (this.#localRuntime) {
+                this.registerCapability(new WyzeGoTo(this, this.#submit));
+            }
             this.registerCapability(new WyzeZoneCleaning(this, this.#submit, getGrid));
             this.registerCapability(new WyzeMapSegmentRename(this, this.#submit, getGrid));
             this.registerCapability(new WyzeMapSegmentEdit(this, this.#submit, getGrid));
@@ -603,6 +618,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
         const coldOrUnseeded = mode === 0 && !(battery > 0 || charge === 1 || fieldValue(fields?.current_map_id));
         const rawMode = mode ?? fields?.mode?.raw;
         let value = coldOrUnseeded ? undefined : (MODES[rawMode] ?? (typeof rawMode === "number" && rawMode > 0 ? VALUE.CLEANING : undefined));
+        if (this.#localRuntime && rawMode === 8) value = VALUE.MOVING;
         if (value === VALUE.IDLE && charge === 1) value = VALUE.DOCKED;
         const stateMeta = fields ? {
             ...observationMeta(status), grade: "cache", faultCode: faultRaw,
@@ -614,7 +630,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.#statusKey = statusKey;
             this.state.metaData.wyzeObservation = stateMeta;
             this.#setAttribute(StatusStateAttribute, value === undefined ? null :
-                new StatusStateAttribute({value, metaData: {...stateMeta}}));
+                new StatusStateAttribute({value, metaData: {...stateMeta},
+                    flag: value === VALUE.MOVING ? StatusStateAttribute.FLAG.TARGET : StatusStateAttribute.FLAG.NONE}));
             this.#setAttribute(BatteryStateAttribute, coldOrUnseeded || battery === undefined ? null :
                 new BatteryStateAttribute({level: battery, metaData: {...stateMeta},
                     flag: charge === 1 ? BatteryStateAttribute.FLAG.CHARGING : BatteryStateAttribute.FLAG.NONE}));
@@ -632,6 +649,18 @@ class WyzeValetudoRobot extends ValetudoRobot {
             savedCurrentDisplay.constructorOptions.entities : [];
         const pose = saved || native ? reportedPose : undefined;
         const trail = saved || native ? reportedTrail : undefined;
+        const navigation = native && this.#localRuntime && this.#controller.openRobotSnapshot?.()?.navigation;
+        let target;
+        if (navigation?.target) {
+            try {
+                const p = createMapTransform(nativeDisplay.grid, {flipY: true}).toDisplay({
+                    x: navigation.target[0], y: navigation.target[1]
+                });
+                target = [p.x, p.y];
+            } catch {
+                // Never clamp an off-grid marker to the edge of another map.
+            }
+        }
         const mapMetadata = incoming ? {...observationMeta(observedMap),
             ...(saved ? {grade: "saved-snapshot", provenance: "saved-current", correlation: observedMap.correlation,
                 sequence: observedMap.sequence, orientation: incoming.orientation, physicalOrientation: "unverified"} :
@@ -639,7 +668,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
             selector: observedMap.selector,
             ...(pose ? {position: "robot-reported"} : {}),
             ...(trail ? {path: "robot-reported"} : {})} : undefined;
-        const mapKey = incoming ? JSON.stringify([mapMetadata, pose, trail, dock, observedMap.restrictions]) : undefined;
+        const mapKey = incoming ? JSON.stringify([mapMetadata, pose, trail, dock, target, observedMap.restrictions]) : undefined;
         const mapChanged = this.#mapOptions !== incoming || this.#mapObservationKey !== mapKey;
         if (mapChanged) {
             this.#mapOptions = incoming;
@@ -659,6 +688,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
                     entities: [...(incoming.entities ?? dock).map(entity => new PointMapEntity({...entity,
                         points: [...entity.points], metaData: {...entity.metaData}})),
                     ...this.#restrictionEntities(observedMap),
+                    ...(target ? [new PointMapEntity({type: PointMapEntity.TYPE.GO_TO_TARGET, points: target,
+                        metaData: reported})] : []),
                     ...(pose ? [new PointMapEntity({type: "robot_position", points: [...pose],
                         metaData: reported})] : []),
                     ...(trail ?? []).map(points => new PathMapEntity({type: "path", points: [...points],

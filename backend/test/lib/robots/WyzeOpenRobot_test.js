@@ -201,6 +201,7 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     const status = () => controller.openRobotSnapshot();
     await until(() => status()?.version === 1, "missing Open Robot report");
     assert.equal(status().armed, false);
+    assert.equal(robot.capabilities.GoToLocationCapability, undefined);
     assert.equal(status().telemetryFresh, false);
     assert.equal(status().usageMinutes.main_brush, 61);
 
@@ -374,15 +375,15 @@ async function isolatedRuntime(t, persist, armed = true) {
     return {dir: dir, wyzePath: wyzePath, until: until, owner: owner};
 }
 
-async function startPair(t, persist = false, armed = true) {
+async function startPair(t, persist = false, armed = true, local = false) {
     const {dir, wyzePath, until, owner} = await isolatedRuntime(t, persist, armed);
     const controller = new RuntimeController({
         transport: new RobotAppTransport({socketPath: wyzePath, allowNativeWrites: true}),
         store: new ObservationStore({stockTracking: true, mapsEnabled: true}),
         allowNativeWrites: true, enableControls: true, stockTracking: true
     });
-    const robot = new Wyze({controller: controller, config: {get: function() {
-        return false;
+    const robot = new Wyze({controller: controller, config: {get: function(key) {
+        return local && key === "robot" ? {implementationSpecificConfig: {openRobot: true}} : false;
     }}, valetudoEventStore: {}, enableControls: true, allowNativeWrites: true, quietHours: true});
     owner.robot = robot;
     await robot.startup();
@@ -397,7 +398,15 @@ async function startPair(t, persist = false, armed = true) {
     const event = value => execFileSync("python3", ["-c",
         "import socket, sys; socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).sendto(sys.argv[2].encode(), sys.argv[1])",
         join(dir, "sim.sock"), value], {timeout: 2000});
-    return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until, event: event};
+    const chassis = () => JSON.parse(execFileSync("python3", ["-c", [
+        "import os, socket, sys",
+        "s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)",
+        "s.settimeout(1)",
+        "s.bind(sys.argv[1] + str(os.getpid()))",
+        "s.sendto(b'status', sys.argv[1])",
+        "print(s.recv(4096).decode())"
+    ].join("\n"), join(dir, "sim.sock")], {timeout: 2000, encoding: "utf8"}));
+    return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until, event: event, chassis: chassis};
 }
 
 test("midnight quiet hours require an explicit Open Robot capability", () => {
@@ -412,13 +421,129 @@ test("midnight quiet hours require an explicit Open Robot capability", () => {
     assert.equal(isMaintenanceCommand({...command, end_time: 0}, {allowNativeWrites: true}), false);
 });
 
+test("Go To validates the display window and exact request and receipt shapes", () => {
+    const nav = require("../../../lib/robots/wyze/runtime/lib/OpenRobotNavigation");
+    const grid = {minX: -2, minY: -1, maxX: 2, maxY: 3, resolution: 0.05, width: 80, height: 80};
+    const action = nav.start(grid, {x: 250, y: 149});
+    assert.deepEqual(action, {kind: "start", target: [0.5, 1.5], bounds: [-2, -1, 2, 3]});
+    const id = "a".repeat(32);
+    const request = {requestId: id, floorId: null, ticket: id.slice(0, 16), action: action};
+    assert.equal(nav.validRequest(request), true);
+    for (const bad of [{x: -1, y: 0}, {x: 0, y: 400}, {x: NaN, y: 1}, {x: 0, y: Infinity}]) {
+        assert.throws(() => nav.start(grid, bad));
+    }
+    for (const bad of [{target: [0]}, {kind: "clean"}, {target: [0, NaN]}, {target: [2, 3]}, {file: "bad"}]) {
+        assert.equal(nav.validRequest({...request, action: {...action, ...bad}}), false);
+    }
+    const ack = {result: "started", requestId: id, target: [1, 0], outcome: null};
+    assert.deepEqual(nav.decode(ack), ack);
+    assert.equal(nav.decode({...ack, target: [Infinity, 0]}), null);
+    assert.equal(nav.decode({...ack, result: "done"}), null);
+});
+
+test("Go To point travel, pause, resume and arrival leave tools and cleaning history untouched", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 24000
+}, async t => {
+    const {robot, basic, status, until, controller, mode, chassis} = await startPair(t, true, true, true);
+    const travel = robot.capabilities.GoToLocationCapability;
+    assert.ok(travel);
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 2.5, "missing HD map");
+    await basic.stop();
+    await mode(0);
+    await until(() => status()?.idle && status()?.timer?.ticket, "missing idle ticket");
+    const where = (x, y) => {
+        const grid = controller.activeDisplayGrid(true).grid;
+        return {coordinates: {x: Math.round(100 * (x - grid.minX)), y: grid.heightCm - 1 - Math.round(100 * (y - grid.minY))}};
+    };
+    const before = status().statistics;
+    await assert.rejects(travel.goTo({coordinates: {x: -1, y: 0}}), /outside/);
+    await assert.rejects(travel.goTo({coordinates: {x: 2, y: 2}}), /reachable/);
+    assert.ok(status().idle);
+    await travel.goTo(where(0.75, 0));
+    await until(() => status()?.mission?.kind === "goto" && status().pose[0] >= 0.35, "no travel");
+    const target = status().navigation.target;
+    const marker = () => robot.state.map.entities.find(e => e.type === "go_to_target");
+    await until(() => marker() && robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"})?.value === "moving",
+        "missing navigation status or marker");
+    const expected = where(...target).coordinates;
+    assert.deepEqual(marker().points, [expected.x, expected.y]);
+    assert.equal(status().mission.toolSeconds, 0);
+    await basic.pause();
+    await mode(4);
+    await until(() => status()?.mission?.paused && status().timer.ticket, "no pause");
+    await assert.rejects(travel.goTo(where(0.5, 0)), /Stop the current/);
+    await basic.start();
+    assert.deepEqual(status().navigation.target, target);
+    await until(() => status()?.idle && status()?.navigation?.outcome === "arrived", "no arrival");
+    await until(() => !marker(), "old destination still visible");
+    const final = chassis();
+    assert.equal(final.poweredToolWrites, 0);
+    assert.equal(final.lidar, false);
+    assert.deepEqual(final.velocity, [0, 0]);
+    assert.ok(Math.hypot(final.pose[0] - target[0], final.pose[1] - target[1]) < 0.06);
+    assert.ok(Math.hypot(status().pose[0] - target[0], status().pose[1] - target[1]) < 0.04);
+    assert.deepEqual(status().statistics, before);
+    assert.equal(status().mission.cleanedCm2, 0);
+    assert.equal(status().mission.toolSeconds, 0);
+    controller.mapDetail = "5 cm";
+    await travel.goTo(where(0.25, 0));
+    await until(() => status()?.mission?.kind === "goto" && robot.state.map.pixelSize === 5, "no base map");
+    await basic.stop();
+    await until(() => status()?.idle && status().navigation.outcome === "cancelled", "no cancellation");
+    assert.equal(status().navigation.target, null);
+    assert.equal(chassis().poweredToolWrites, 0);
+    assert.deepEqual(status().statistics, before);
+});
+
+test("Go To holds still after bumper contact", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 20000
+}, async t => {
+    const {robot, basic, status, until, event, chassis} = await startPair(t, false, true, true);
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 2.5, "missing live map");
+    await basic.stop();
+    await until(() => status()?.idle && status()?.timer?.ticket, "no idle ticket");
+    const travel = () => robot.capabilities.GoToLocationCapability.goTo({coordinates: {x: 355, y: 179}});
+    await travel();
+    await until(() => status()?.mission?.kind === "goto" && status().frontFresh, "trip not active");
+    event("bumper");
+    await until(() => status()?.mission?.paused && status().motionFault, "no bumper stop");
+    const halted = chassis();
+    assert.deepEqual(halted.velocity, [0, 0]);
+    event("clear");
+    await delay(550);
+    assert.equal(chassis().motionCount, halted.motionCount);
+    await basic.stop();
+    await until(() => status()?.idle, "no stop");
+    assert.equal(chassis().poweredToolWrites, 0);
+});
+
+test("Go To cancels the target on battery diversion", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 15000
+}, async t => {
+    const {robot, basic, status, until, event, chassis} = await startPair(t, false, true, true);
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 2.5, "missing live map");
+    await basic.stop();
+    await until(() => status()?.idle && status()?.timer?.ticket, "no idle ticket");
+    await robot.capabilities.GoToLocationCapability.goTo({coordinates: {x: 355, y: 179}});
+    event("low");
+    await until(() => status()?.mission?.kind === "return" && status()?.battery?.level === "reserve", "no diversion");
+    assert.equal(status().navigation.target, null);
+    assert.equal(status().navigation.outcome, "cancelled");
+    assert.equal(chassis().poweredToolWrites, 0);
+    await basic.stop();
+});
+
 test("native disarmed controls refuse travel while retaining stop and non-motion features", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 12000
 }, async t => {
-    const {robot, basic, status} = await startPair(t, false, false);
+    const {robot, basic, status} = await startPair(t, false, false, true);
     const disarmed = {code: "ERR_RUNTIME_DISARMED"};
     await assert.rejects(basic.start(), disarmed);
     await assert.rejects(basic.home(), disarmed);
+    await assert.rejects(robot.capabilities.GoToLocationCapability.goTo({coordinates: {x: 0, y: 0}}), disarmed);
     await assert.rejects(robot.capabilities.MappingPassCapability.startMapping(), disarmed);
     await basic.stop();
     await robot.capabilities.LocateCapability.locate();
@@ -816,7 +941,7 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     assert.ok(!capabilities.includes("WifiScanCapability"));
     assert.ok(!capabilities.includes("WifiConfigurationCapability"));
     for (const name of ["BasicControl", "FanSpeedControl", "MappingPass", "MapSegmentation", "ZoneCleaning",
-        "CombinedVirtualRestrictions", "DoNotDisturb", "Locate", "SpeakerTest", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
+        "CombinedVirtualRestrictions", "DoNotDisturb", "GoToLocation", "Locate", "SpeakerTest", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
         assert.ok(capabilities.includes(name + "Capability"), "missing " + name);
     }
     const first = await untilStatus(s => s.idle && s.backend === "simulated");
@@ -852,6 +977,13 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     assert.equal(points.find(p => p.type === "time").value, Math.floor(finished.statistics.toolMs / 1000));
     assert.equal((await api("robot/state/map")).pixelSize, 2.5);
     assert.equal((await api(caps + "ConsumableMonitoringCapability")).length, 3);
+    const goto = caps + "GoToLocationCapability";
+    await api(goto, {action: "goto", coordinates: {x: 2, y: 2}}, "PUT", 500);
+    await api(goto, {action: "goto", coordinates: {x: 295, y: 179}});
+    await untilStatus(s => s.mission?.kind === "goto" && s.navigation?.target);
+    await basic("stop");
+    const stopped = await untilStatus(s => s.idle && s.navigation?.outcome === "cancelled");
+    assert.deepEqual(stopped.statistics, finished.statistics);
     const timerProps = await api("timers/properties");
     assert.ok(timerProps.supportedActions.includes("full_cleanup"));
     assert.ok(timerProps.supportedActions.includes("segment_cleanup"));
