@@ -62,6 +62,19 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         {recent: [{...run, outcome: "docked"}]}, {recent: [{...run, kind: "explore"}]}]) {
         assert.equal(decode({...history, statistics: {...totals, ...fields}}).statistics, undefined);
     }
+    const inputs = {
+        bumper: [true, false], drop: [false, true], cliff: [false, true, false, true],
+        ticks: [-2147483648, 2147483647], keysMs: [0, 10, 655350], dockBytes: [0, 1, 255]
+    };
+    const sample = {backend: "serial", inputs: inputs};
+    assert.deepEqual(decode(sample).inputs, inputs);
+    assert.ok(Object.isFrozen(decode(sample).inputs.cliff));
+    assert.equal(decode({...sample, telemetryFresh: false}).inputs, undefined);
+    assert.equal(decode({...sample, backend: "compatibility"}).inputs, undefined);
+    for (const invalid of [{bumper: [1, 0]}, {drop: null}, {cliff: [false]}, {ticks: [-2147483649, 5]},
+        {keysMs: [0, 1, 0]}, {dockBytes: [256, 0, 0]}, {ticks: [1.5, 2]}]) {
+        assert.equal(decode({...sample, inputs: {...inputs, ...invalid}}).inputs, undefined);
+    }
     const wheel = {backend: "serial", wheelFault: "right", currentsMa: [0, 12, 300, 40, 65535]};
     assert.equal(decode(wheel).wheelFault, "right");
     assert.equal(decode({...wheel, wheelAckPending: true}).wheelAckPending, true);
@@ -692,6 +705,41 @@ test("native disarmed controls refuse travel while retaining stop and non-motion
     await robot.capabilities.LocateCapability.locate();
     assert.equal(status().audio.result, "simulated");
     assert.equal(status().idle, true);
+});
+
+test("native chassis inputs show each side, suppress disarmed key starts and expire together", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 22000
+}, async t => {
+    const {status, event, until, chassis} = await startPair(t, false, false, true);
+    const inputs = () => status()?.inputs;
+    const empty = {bumper: [false, false], drop: [false, false], cliff: [false, false, false, false],
+        ticks: [0, 0], keysMs: [0, 0, 0], dockBytes: [0, 0, 0]};
+    assert.deepEqual(inputs(), empty);
+    for (const [name, field, index, value] of [
+        ["global", "keysMs", 0, 30], ["point", "keysMs", 1, 30], ["dock", "keysMs", 2, 30],
+        ["beacon", "dockBytes", 1, 51], ["charge", "dockBytes", 2, 3],
+        ["bumper-left", "bumper", 0], ["bumper", "bumper", 1],
+        ["drop-left", "drop", 0], ["drop", "drop", 1],
+        ["cliff", "cliff", 0], ["cliff-left-front", "cliff", 1],
+        ["cliff-right-front", "cliff", 2], ["cliff-right", "cliff", 3]
+    ]) {
+        const sample = structuredClone(empty);
+        sample[field][index] = value ?? true;
+        event(name);
+        await until(() => inputs()?.[field][index] === sample[field][index], "missing " + name);
+        assert.deepEqual(inputs(), sample);
+        assert.equal(status().idle, true);
+    }
+    event("telemetry-off");
+    await until(() => status()?.telemetryFresh === false, "no telemetry expiry");
+    assert.equal(inputs(), undefined);
+    event("clear");
+    await until(() => inputs()?.cliff[3] === false, "no fresh sample");
+    assert.deepEqual(inputs(), empty);
+    const hw = chassis();
+    assert.equal(hw.lidar, false);
+    assert.equal(hw.motionCount, 0);
+    assert.equal(hw.poweredToolWrites, 0);
 });
 
 test("a local mission continues without Valetudo and reconnects with current state", {

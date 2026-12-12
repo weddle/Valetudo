@@ -197,6 +197,25 @@ function preferences(value, fanLevel) {
     });
 }
 
+function chassisInputs(value) {
+    const vector = (a, n, valid) => Array.isArray(a) && a.length === n && a.every(valid);
+    const flag = v => typeof v === "boolean";
+
+    if (!value || !vector(value.bumper, 2, flag) || !vector(value.drop, 2, flag) ||
+        !vector(value.cliff, 4, flag) ||
+        !vector(value.ticks, 2, v => Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) ||
+        !vector(value.keysMs, 3, v => Number.isInteger(v) && v >= 0 && v <= 655350 && v % 10 === 0) ||
+        !vector(value.dockBytes, 3, v => Number.isInteger(v) && v >= 0 && v <= 255)) {
+        return null;
+    }
+
+    return Object.freeze({
+        bumper: Object.freeze(value.bumper), drop: Object.freeze(value.drop),
+        cliff: Object.freeze(value.cliff), ticks: Object.freeze(value.ticks),
+        keysMs: Object.freeze(value.keysMs), dockBytes: Object.freeze(value.dockBytes)
+    });
+}
+
 function decode(payload) {
     if (!Buffer.isBuffer(payload) || payload.length > 4096) {
         return null;
@@ -234,6 +253,7 @@ function decode(payload) {
     const spot = native && Navigation.decodeSpot(r.spot);
     const targets = native && Targets.decode(r.targets);
     const timer = native && Timer.decode(r.timer);
+    const inputs = native && r.telemetryFresh && chassisInputs(r.inputs);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
     const wheelFault = native && ["left", "right", "both", "discontinuity"].includes(r.wheelFault);
@@ -256,6 +276,7 @@ function decode(payload) {
         ...(targets && (!targets.job || (r.idle === false && (job?.kind === "rooms" ||
             (job?.kind === "zones" && !targets.job.ordered)))) ? {targets: targets} : {}),
         ...(timer ? {timer: timer} : {}),
+        ...(inputs ? {inputs: inputs} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
         ...(native && r.telemetryFresh && typeof r.wheelAckPending === "boolean" ?

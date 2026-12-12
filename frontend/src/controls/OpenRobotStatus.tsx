@@ -44,6 +44,37 @@ const dockStages = {
     approach: "Approaching contacts", backout: "Backing away", docked: "Docked", failed: "Docking failed"
 };
 
+type ChassisInputs = {
+    bumper: [boolean, boolean];
+    drop: [boolean, boolean];
+    cliff: [boolean, boolean, boolean, boolean];
+    ticks: [number, number];
+    keysMs: [number, number, number];
+    dockBytes: [number, number, number];
+};
+
+const activeInputs = (flags: boolean[], labels = ["Left", "Right"]) =>
+    labels.filter((_, i) => flags[i]).join(", ") || "None";
+
+const ChassisSample = ({sample}: {sample: ChassisInputs}) => (
+    <Stack spacing={0.25} sx={{my: 1}}>
+        <Typography variant="subtitle2">Chassis inputs</Typography>
+        <Typography variant="caption">Latest sample only. Brief events can be missed.</Typography>
+        <Typography variant="body2">Bumper · {activeInputs(sample.bumper)}</Typography>
+        <Typography variant="body2">Wheel drop · {activeInputs(sample.drop)}</Typography>
+        <Typography variant="body2">
+            Cliff · {activeInputs(sample.cliff, ["Left", "Front left", "Front right", "Right"])}
+        </Typography>
+        <Typography variant="body2">Wheel ticks · Left {sample.ticks[0]} · Right {sample.ticks[1]}</Typography>
+        <Typography variant="body2">
+            Keys (ms) · Start {sample.keysMs[0]} · Point {sample.keysMs[1]} · Dock {sample.keysMs[2]}
+        </Typography>
+        <Typography variant="body2">
+            Dock bytes (hex) · {sample.dockBytes.map(v => v.toString(16).padStart(2, "0").toUpperCase()).join(" ")}
+        </Typography>
+    </Stack>
+);
+
 type Report = null | {stale: true} | {
     stale: false;
     armed: boolean;
@@ -53,6 +84,7 @@ type Report = null | {stale: true} | {
     wheelFault?: keyof typeof wheelWarnings;
     wheelAckPending?: boolean;
     routeFault?: keyof typeof routeWarnings;
+    inputs?: ChassisInputs;
     currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
     audio?: {result: keyof typeof speakerStatus};
@@ -278,6 +310,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {data.statistics && <Typography variant="body2">
                     Cleaning runs · {data.statistics.count}{data.statistics.storage === "memory" && " this session"}
                 </Typography>}
+                {data.inputs && <ChassisSample sample={data.inputs} />}
                 {data.currentsMa && <Typography variant="body2">
                     Motor current (mA) · Left wheel {data.currentsMa[0]} · Right wheel {data.currentsMa[1]}
                     {" · "}Side brush {data.currentsMa[2]} · Roller {data.currentsMa[3]} · Auxiliary {data.currentsMa[4]}
