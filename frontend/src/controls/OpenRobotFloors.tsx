@@ -19,6 +19,7 @@ interface Props {
     active?: {slot: number | null; floorId: string | null};
     idle: boolean;
     localizing: boolean;
+    recoveryBlocked: boolean;
     scans: number;
 }
 
@@ -34,7 +35,7 @@ const actions = {
 
 type Action = keyof typeof actions;
 
-const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): React.ReactElement => {
+const OpenRobotFloors = ({catalog, active, idle, localizing, scans, recoveryBlocked}: Props): React.ReactElement => {
     const client = useQueryClient();
     const [slot, setSlot] = React.useState(1);
     const [action, setAction] = React.useState<Action>();
@@ -76,8 +77,8 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
             case "pin": return !startup || hasStartup || !idle || localizing || !existing ||
                 active?.slot !== slot || !active?.floorId || (action === "pin" && revision !== active.floorId);
             case "unpin": return !protectedSlot;
-            case "new": return !idle;
-            case "restore": return !idle || !existing;
+            case "new": return !idle || recoveryBlocked;
+            case "restore": return !idle || recoveryBlocked || !existing;
             default: return !existing;
         }
     };

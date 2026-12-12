@@ -76,6 +76,11 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     for (const invalid of [[0], [1, 2, 3, 4, 65536], [0, 1, 2, 3, -1], [1, 0, 1.2, 2, 3]]) {
         assert.equal(decode({...wheel, currentsMa: invalid}).currentsMa, undefined);
     }
+    const lift = {backend: "simulated", wheelFault: "discontinuity", liftDetected: true, recoveryRequired: true};
+    assert.equal(decode(lift).liftDetected, true);
+    for (const change of [{backend: "compatibility"}, {wheelFault: "both"}, {liftDetected: 1}, {recoveryRequired: false}]) {
+        assert.equal(decode({...lift, ...change}).liftDetected, undefined);
+    }
     const hazard = {backend: "simulated", cliffOrDrop: true, hazardActive: true};
     assert.equal(decode(hazard).hazardActive, true);
     assert.equal(decode({...hazard, hazardActive: false}).hazardActive, false);
@@ -715,6 +720,37 @@ test("a local mission continues without Valetudo and reconnects with current sta
     assert.deepEqual(chassis().tools, [0, 0, 0]);
 });
 
+test("a lift cancels cleaning and requires explicit floor recovery after landing", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+}, async t => {
+    const {robot, basic, status, until, event, chassis, controller} = await startPair(t, false, true, true);
+    await basic.start();
+    await until(() => status()?.mission?.kind === "clean" && chassis().tools.every(Boolean), "did not clean");
+    event("lift");
+    await until(() => status()?.liftDetected && status().hazardActive && status().idle, "missing lift status");
+    const error = () => robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"}).error;
+    assert.equal(error().vendorErrorCode, "OPEN_ROBOT_LIFT");
+    const held = chassis();
+    assert.deepEqual(held.velocity, [0, 0]);
+    assert.deepEqual(held.tools, [0, 0, 0]);
+    await assert.rejects(controller.submit("openRobotFloor", {action: "new", slot: 1}), {code: "ERR_RUNTIME_HAZARD"});
+    await basic.stop();
+    event("clear");
+    await until(() => status()?.hazardActive === false && status().wheelAckPending === false, "no landing");
+    assert.equal(status().recoveryRequired, true);
+    assert.equal(error().vendorErrorCode, "OPEN_ROBOT_LIFT");
+    assert.equal(status().timer.ticket, null);
+    await assert.rejects(basic.start(), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
+    await assert.rejects(basic.home(), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
+    await robot.capabilities.MapResetCapability.reset();
+    await until(() => status()?.idle && !status().localizing && !status().liftDetected, "no recovery");
+    assert.equal(chassis().motionCount, held.motionCount);
+    assert.equal(chassis().poweredToolWrites, held.poweredToolWrites);
+    await basic.start();
+    await until(() => status()?.mission?.kind === "clean" && !status().cliffOrDrop, "no manual restart");
+    await basic.stop();
+});
+
 test("native drop indications block travel until cleared", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 12000
 }, async t => {
@@ -813,6 +849,7 @@ test("Wyze wheel feedback distinguishes blocked wheels and lost localization", {
     await until(() => status()?.wheelFault === "discontinuity" && status().recoveryRequired, "missing counter alert");
     await assert.rejects(basic.start(), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
     await assert.rejects(basic.home(), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
+    await until(() => status()?.wheelAckPending === false && status().telemetryFresh, "no fresh wheel baseline");
     await robot.capabilities.MapResetCapability.reset();
     await until(() => status()?.idle && !status().wheelFault && !status().localizing, "map reset did not recover");
 });

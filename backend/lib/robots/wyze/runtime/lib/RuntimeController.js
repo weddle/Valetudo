@@ -432,6 +432,11 @@ class RuntimeController extends EventEmitter {
                 if (!params || Object.hasOwn(params, 'requestId')) throw new TypeError('Invalid operation');
                 const request = {...params, requestId: randomUUID().replace(/-/g, '')};
                 if (!OpenRobot.validRequest(request)) throw new TypeError('Invalid floor request');
+                if (current.recoveryRequired && current.wheelFault === 'discontinuity' &&
+                    ['new', 'restore'].includes(request.action) &&
+                    (!current.telemetryFresh || current.hazardActive !== false || current.wheelAckPending !== false)) {
+                    throw failure('ERR_RUNTIME_HAZARD', 'Set the robot down safely and wait for fresh wheel data.');
+                }
                 if (request.expectedRevision !== undefined) {
                     const {revisions, slots} = current.floors;
                     const expected = Object.hasOwn(slots, request.slot) ? revisions?.[request.slot] : 'empty';

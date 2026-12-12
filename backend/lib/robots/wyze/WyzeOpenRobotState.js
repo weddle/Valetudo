@@ -26,6 +26,11 @@ function errorFor(r) {
     if (!r.telemetryFresh) {
         return fault(SUBSYSTEM.SENSORS, "TELEMETRY", "Chassis data expired");
     }
+    if (r.liftDetected) {
+        return fault(SUBSYSTEM.NAVIGATION, "LIFT", r.hazardActive ?
+            "Both wheels dropped. Place the robot on a safe floor." :
+            "Position lost after a lift. Restore the correct floor or start a blank map.");
+    }
     if (r.cliffOrDrop || r.hazardActive) {
         return fault(SUBSYSTEM.SENSORS, "CLIFF_OR_DROP", r.hazardActive === false ?
             "Cliff or wheel drop stop latched. Check the robot before restarting." : "Cliff or wheel drop detected");

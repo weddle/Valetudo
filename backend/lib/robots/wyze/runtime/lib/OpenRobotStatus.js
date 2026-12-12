@@ -263,6 +263,8 @@ function decode(payload) {
         ...(position ? {localization: position} : {}),
         ...(routeFault ? {routeFault: r.routeFault} : {}),
         ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
+        ...(wheelFault && r.wheelFault === "discontinuity" && r.liftDetected === true && r.recoveryRequired === true ?
+            {liftDetected: true} : {}),
         ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),
@@ -292,7 +294,7 @@ function decode(payload) {
 function observationKey(r) {
     return r && JSON.stringify([r.backend, r.telemetryFresh, r.mission?.kind, r.mission?.paused,
         r.dock?.contact, r.dock?.stage, r.dustbinInstalled, r.cliffOrDrop, r.hazardActive, r.battery?.level,
-        r.recoveryRequired, r.wheelFault, r.routeFault, r.motionFault, r.navigation?.target, !!r.spot?.center]);
+        r.recoveryRequired, r.liftDetected, r.wheelFault, r.routeFault, r.motionFault, r.navigation?.target, !!r.spot?.center]);
 }
 
 function current(session, now) {

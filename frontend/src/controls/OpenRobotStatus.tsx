@@ -20,7 +20,7 @@ const wheelWarnings = {
     left: "No movement detected at the left wheel · Check for obstructions before resuming",
     right: "No movement detected at the right wheel · Check for obstructions before resuming",
     both: "No wheel movement detected · Check both wheels before resuming",
-    discontinuity: "Wheel counter jumped · Robot position is uncertain"
+    discontinuity: "Wheel tracking interrupted · Robot position is uncertain"
 };
 
 const routeWarnings = {
@@ -69,6 +69,7 @@ type Report = null | {stale: true} | {
     targets?: {job: {current: number; total: number; ordered: boolean; room: number | null} | null};
     spot?: {mapped: boolean};
     recoveryRequired?: boolean;
+    liftDetected?: boolean;
     localization?: {seed: "waiting" | "dock" | "saved" | null; matched: number; required: number; dockObserved: boolean};
     statistics?: OpenRobotHistory & {count: number};
     navigation?: {dockStart?: boolean; target: [number, number] | null; outcome: "arrived" | "cancelled" | null};
@@ -180,12 +181,15 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         prefs?.storage === "error" && "Could not save settings · Retrying",
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
-        data.wheelFault && wheelWarnings[data.wheelFault],
+        data.liftDetected && (data.hazardActive ?
+            "Both wheels dropped · Place the robot on a safe floor" :
+            "Position lost after a lift · Check that the robot is on the right floor"),
+        !data.liftDetected && data.wheelFault && wheelWarnings[data.wheelFault],
         data.wheelAckPending && "Waiting for wheel controller acknowledgement",
         data.routeFault && routeWarnings[data.routeFault],
         data.recoveryRequired && "Motion blocked · Reload a saved floor or start a blank map",
         !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
-        data.cliffOrDrop && (data.hazardActive === true ? "Cliff or wheel drop detected · Check the robot" :
+        !data.liftDetected && data.cliffOrDrop && (data.hazardActive === true ? "Cliff or wheel drop detected · Check the robot" :
             data.hazardActive === false ? "Cliff or wheel drop cleared · Check position before restarting" :
                 "Cliff or wheel drop latched"),
         data.bumper && "Bumper pressed",
@@ -306,7 +310,8 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     Saved floors
                 </Box>
                 <OpenRobotFloors catalog={data.floors} idle={!!data.idle}
-                    active={data.timer} localizing={!!data.localizing} scans={data.scans}/>
+                    active={data.timer} localizing={!!data.localizing} scans={data.scans}
+                    recoveryBlocked={data.wheelFault === "discontinuity" && (data.hazardActive !== false || data.wheelAckPending !== false)}/>
             </Box>}
         </Stack>
     );
