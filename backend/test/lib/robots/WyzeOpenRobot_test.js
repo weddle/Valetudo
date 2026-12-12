@@ -251,11 +251,11 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     assert.deepEqual(ingest(matrix).raster, base.raster);
 });
 
-async function startPair(t, persist = false) {
+async function isolatedRuntime(t, persist) {
     const dir = fs.mkdtempSync(join(require("node:os").tmpdir(), "open-robot-pair-"));
     const wyzePath = join(dir, "wyze.sock");
     const children = [];
-    let robot;
+    const owner = {};
     const launch = name => {
         // Both processes must negotiate the simulation profile before commands work.
         const args = ["--simulate", "--run-dir", dir, "--arm-motors"];
@@ -266,7 +266,9 @@ async function startPair(t, persist = false) {
         children.push(child);
     };
     t.after(async () => {
-        await robot?.shutdown();
+        await owner.scheduler?.shutdown();
+        await owner.webserver?.shutdown();
+        await owner.robot?.shutdown();
         for (const child of children.reverse()) {
             if (child.exitCode === null && child.signalCode === null) {
                 const exited = once(child, "exit");
@@ -290,14 +292,20 @@ async function startPair(t, persist = false) {
     await until(() => fs.existsSync(join(dir, "sim-hardware.sock")), "missing simulator");
     launch("wvcr-robotd");
     await until(() => fs.existsSync(wyzePath), "missing local robot socket");
+    return {dir: dir, wyzePath: wyzePath, until: until, owner: owner};
+}
+
+async function startPair(t, persist = false) {
+    const {dir, wyzePath, until, owner} = await isolatedRuntime(t, persist);
     const controller = new RuntimeController({
         transport: new RobotAppTransport({socketPath: wyzePath, allowNativeWrites: true}),
         store: new ObservationStore({stockTracking: true, mapsEnabled: true}),
         allowNativeWrites: true, enableControls: true, stockTracking: true
     });
-    robot = new Wyze({controller: controller, config: {get: function() {
+    const robot = new Wyze({controller: controller, config: {get: function() {
         return false;
     }}, valetudoEventStore: {}, enableControls: true, allowNativeWrites: true, quietHours: true});
+    owner.robot = robot;
     await robot.startup();
     const status = () => controller.openRobotSnapshot();
     const mode = id => until(() => controller.snapshot().status?.fields?.mode?.value === id, "missing mode " + id);
@@ -495,4 +503,126 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     assert.equal(status().mission.waypointsTotal, total);
     await basic.stop();
     await mode(0);
+});
+
+test("production Wyze factory and HTTP routes control a private simulated pair", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 30000
+}, async t => {
+    const Configuration = require("../../../lib/Configuration");
+    const EventStore = require("../../../lib/ValetudoEventStore");
+    const Factory = require("../../../lib/core/ValetudoRobotFactory");
+    const Scheduler = require("../../../lib/scheduler/Scheduler");
+    const WebServer = require("../../../lib/webserver/WebServer");
+    const {dir, wyzePath, owner} = await isolatedRuntime(t, true);
+    const path = join(dir, "valetudo.json");
+    const model = "WyzeWVCR200SValetudoRobot";
+    fs.writeFileSync(path, JSON.stringify({
+        embedded: false,
+        robot: {implementation: model, implementationSpecificConfig: {socketPath: wyzePath}}
+    }));
+    const previous = process.env.VALETUDO_CONFIG_PATH;
+    let config;
+    try {
+        process.env.VALETUDO_CONFIG_PATH = path;
+        config = new Configuration();
+    } finally {
+        if (previous === undefined) {
+            delete process.env.VALETUDO_CONFIG_PATH;
+        } else {
+            process.env.VALETUDO_CONFIG_PATH = previous;
+        }
+    }
+    assert.equal(config.get("robot").implementationSpecificConfig.socketPath, wyzePath);
+    const Robot = Factory.getRobotImplementation(config);
+    const options = {config: config, valetudoEventStore: new EventStore({})};
+    const robot = new Robot(options);
+    owner.robot = robot;
+    await robot.startup();
+
+    // Keep the production middleware and routers. Pass listen options in
+    // memory so this test never opens the UI on a network interface.
+    config.get("webserver").port = {host: "127.0.0.1", port: 0};
+    owner.scheduler = new Scheduler({...options, robot: robot, ntpClient: {}});
+    const server = new WebServer({...options, robot: robot, scheduler: owner.scheduler});
+    owner.webserver = server;
+    await once(server.webserver, "listening");
+    const address = server.webserver.address();
+    assert.equal(address.address, "127.0.0.1");
+    assert.ok(server.openApiSpec);
+    const base = "http://127.0.0.1:" + address.port + "/api/v2/";
+    const api = async (route, data, method = data ? "PUT" : "GET", expected = 200) => {
+        const response = await fetch(base + route, {
+            method: method,
+            headers: {"Content-Type": "application/json"},
+            body: data && JSON.stringify(data),
+            signal: AbortSignal.timeout(9000)
+        });
+        const body = await response.text();
+        assert.equal(response.status, expected, route + " returned " + response.status + " " + body.slice(0, 200));
+        return response.headers.get("content-type")?.includes("application/json") ? JSON.parse(body) : body;
+    };
+    const untilStatus = async check => {
+        let last;
+        for (let i = 0; i < 80; i++) {
+            last = await api("robot/wyze/open-robot");
+            if (last?.telemetryFresh && check(last)) {
+                return last;
+            }
+            await delay(70);
+        }
+        assert.fail("Expected HTTP status update, received " + JSON.stringify(last));
+    };
+    assert.equal((await api("robot")).implementation, model);
+    const capabilities = await api("robot/capabilities");
+    for (const name of ["BasicControl", "FanSpeedControl", "MappingPass", "MapSegmentation", "ZoneCleaning",
+        "CombinedVirtualRestrictions", "DoNotDisturb", "CurrentStatistics", "ConsumableMonitoring", "MapReset"]) {
+        assert.ok(capabilities.includes(name + "Capability"), "missing " + name);
+    }
+    const first = await untilStatus(s => s.idle && s.backend === "simulated");
+    assert.deepEqual(first.floors.slots, {});
+    const caps = "robot/capabilities/";
+    const basic = action => api(caps + "BasicControlCapability", {action: action});
+    const dnd = {enabled: true, start: {hour: 0, minute: 0}, end: {hour: 7, minute: 0}};
+    await api(caps + "DoNotDisturbCapability", dnd);
+    const confirmed = await api(caps + "DoNotDisturbCapability");
+    assert.deepEqual(confirmed.start, dnd.start);
+    assert.equal(confirmed.enabled, true);
+    await api(caps + "FanSpeedControlCapability/preset", {name: "low"});
+    await untilStatus(s => s.settings?.controllerFan === "low" && s.settings.storage === "saved");
+    await basic("start");
+    await untilStatus(s => s.mission?.kind === "clean" && s.mission.cleanedCm2 > 0);
+    await basic("pause");
+    await untilStatus(s => s.mission?.paused);
+    await basic("stop");
+    await untilStatus(s => s.idle);
+    assert.equal((await api("robot/state/map")).pixelSize, 2.5);
+    assert.equal((await api(caps + "ConsumableMonitoringCapability")).length, 3);
+    const timerProps = await api("timers/properties");
+    assert.ok(timerProps.supportedActions.includes("full_cleanup"));
+    assert.ok(timerProps.supportedActions.includes("segment_cleanup"));
+    assert.ok(timerProps.supportedPreActions.includes("fan_speed_control"));
+    const timer = {
+        enabled: false, label: "Lab test", dow: [1, 2, 3], hour: 13, minute: 5,
+        action: {type: "full_cleanup", params: {}},
+        pre_actions: [{type: "fan_speed_control", params: {value: "medium"}}]
+    };
+    await api("timers", timer, "POST");
+    const [id] = Object.keys(await api("timers"));
+    assert.equal(JSON.parse(fs.readFileSync(path)).timers[id].enabled, false);
+    const route = "timers/" + id;
+    await api(route, {...timer, minute: 10});
+    assert.equal((await api(route)).minute, 10);
+    await api(route + "/action", {action: "execute_now"});
+    await untilStatus(s => s.mission?.kind === "clean" && s.settings.controllerFan === "medium");
+    await basic("stop");
+    await untilStatus(s => s.idle);
+    await api(route, undefined, "DELETE");
+    assert.deepEqual(await api("timers"), {});
+    const save = await api("robot/wyze/open-robot/floors", {action: "save", slot: 1, name: "Lab"}, "POST");
+    assert.equal(save.result, "ok");
+    await untilStatus(s => s.floors.slots[1] === "Lab");
+    await basic("home");
+    await untilStatus(s => s.mission?.kind === "return");
+    await basic("stop");
+    await untilStatus(s => s.idle);
 });
