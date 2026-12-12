@@ -180,7 +180,7 @@ function stockMapReport(map, selector, session, receivedAt, scanFields, stockTra
     const pose = map.robot ? displayPoint(grid, map.robot[0], map.robot[1]) : null;
     const dock = map.dock ? displayPoint(grid, map.dock[0], map.dock[1]) : null;
     const raster = stockTracking ? projectStockRaster(map.pixels, grid, map.stockRoomIds) : undefined;
-    return Object.freeze({mapId: map.id, selector, session, receivedAt, grid: header, orientation: ORIENTATION,
+    return Object.freeze({mapId: map.id, selector, session, receivedAt, grid: header, restrictions: map.restrictions, orientation: ORIENTATION,
         provenance: "ambiguous", sourceFreshness: "unverified", path, pose, ...(stockTracking ? {raster, dock, hasDockCoordinates: map.dock !== undefined, hasPoseReport: map.hasPoseReport} : {})});
 }
 

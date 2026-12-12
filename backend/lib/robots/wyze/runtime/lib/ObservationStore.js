@@ -94,7 +94,7 @@ const ROBOT_WIRES = Object.freeze({3: 5, 4: 5, 5: 5});
 // too. Unused length-delimited blobs are never traversed.
 // The optional path has an independent bounded budget and cannot invalidate
 // the raster merely because its singular field is duplicated or mistyped.
-function scanMapFields(bytes, wires, budget, {optionalFields = [], repeatedField, readRepeated, optionalRepeated} = {}) {
+function scanMapFields(bytes, wires, budget, {optionalFields = [], repeatedField, readRepeated, optionalRepeated, wallReader} = {}) {
     const result = [];
     let offset = 0;
     const varint = () => {
@@ -121,6 +121,7 @@ function scanMapFields(bytes, wires, budget, {optionalFields = [], repeatedField
         }
         const optional = optionalFields.includes(field);
         if (optional && (wire !== 2 || result[field] !== undefined)) result[field] = null;
+        if (field === 9 && wire !== 2) wallReader?.(null);
         if (field === optionalRepeated?.field && wire !== 2) optionalRepeated.read(null);
         if (wire === 0) {
             const value = varint();
@@ -131,6 +132,7 @@ function scanMapFields(bytes, wires, budget, {optionalFields = [], repeatedField
         } else {
             const length = wire === 2 ? Number(varint()) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
             if (length < 0 || length > bytes.length - offset) throw new Error("Invalid map field length/wire");
+            if (field === 9 && wire === 2) wallReader?.(bytes.subarray(offset, offset + length));
             if (field === repeatedField) readRepeated(bytes.subarray(offset, offset + length));
             if (field === optionalRepeated?.field && wire === 2) optionalRepeated.read(bytes.subarray(offset, offset + length));
             if (optional && result[field] === undefined) result[field] = bytes.subarray(offset, offset + length);
@@ -148,6 +150,32 @@ function scanMapFields(bytes, wires, budget, {optionalFields = [], repeatedField
     return result;
 }
 
+function liveRestrictions() {
+    let list = [];
+    const budget = {remaining: 512};
+    return {
+        read(bytes) {
+            if (!list) return;
+            try {
+                if (!bytes || list.length >= 20) throw new Error("Invalid wall list");
+                const points = [];
+                const r = scanMapFields(bytes, {1: 0, 2: 0, 3: 0}, budget, {
+                    repeatedField: 4, readRepeated(raw) {
+                        const [, x, y] = scanMapFields(raw, {1: 5, 2: 5}, budget);
+                        if (x === undefined || y === undefined || points.length >= 4) throw new Error("Invalid wall point");
+                        points.push(Object.freeze({x, y}));
+                    }
+                });
+                if (![2, 4].includes(points.length)) throw new Error("Unsupported restriction");
+                list.push(Object.freeze({status: r[1], type: r[2], id: r[3], points: Object.freeze(points)}));
+            } catch {
+                list = null;
+            }
+        },
+        result: () => list && Object.freeze(list)
+    };
+}
+
 function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
     // Report only fixed stage codes, never exception text or native values.
     if (attempt) attempt.failureStage = "inflate";
@@ -160,8 +188,9 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
     const stockRooms = stockTracking && selector !== 17 ? stockRoomCollector(scanMapFields) : null;
     if (attempt) attempt.failureStage = "protobuf";
     const stock = stockTracking && selector !== 17;
+    const walls = liveRestrictions();
     const top = scanMapFields(buffer, stock ? STOCK_MAP_WIRES : MAP_WIRES, budget, selector !== 17 ?
-        {optionalFields: stock ? [6, 7, 8] : [6], optionalRepeated: stockRooms ? {field: 12, read: stockRooms.read} : undefined} : undefined);
+        {optionalFields: stock ? [6, 7, 8] : [6], wallReader: walls.read, optionalRepeated: stockRooms ? {field: 12, read: stockRooms.read} : undefined} : undefined);
     if (attempt) attempt.failureStage = "header";
     if (!top[3]) throw new Error("Missing map header");
     const header = scanMapFields(top[3], HEADER_WIRES, budget);
@@ -201,7 +230,7 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
         } catch { /* Omit malformed dock telemetry. */ }
     }
     return {id, type: top[1] ?? null, width, height, minX, minY, maxX, maxY, resolution, pixels, robot,
-        path: top[6], dock, hasPoseReport: Object.hasOwn(top, 8), stockRoomIds: stockRooms?.ids()};
+        path: top[6], restrictions: walls.result(), dock, hasPoseReport: Object.hasOwn(top, 8), stockRoomIds: stockRooms?.ids()};
 }
 
 function checkProjectionBudget({width, height, resolution, pixels}, {floor, wall}) {
@@ -421,6 +450,7 @@ class ObservationStore {
             selector, session: this.#session, receivedAt, provenance: "ambiguous",
             possibleSources: mapSources[selector], mapId: decoded.id,
             width: decoded.width, height: decoded.height, resolution: decoded.resolution,
+            restrictions: decoded.restrictions,
             projectionStatus: options ? "configured" : "unconfigured", constructorOptions: options,
         };
         return {kind: "map", ...(this.#stockTracking && stockMapChanged ? {stockMapChanged} : {})};

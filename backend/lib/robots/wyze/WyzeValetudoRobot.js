@@ -5,6 +5,7 @@ const Logger = require("../../Logger");
 const {map: {ValetudoMap, MapLayer}} = require("../../entities");
 const PathMapEntity = require("../../entities/map/entities/PathMapEntity");
 const PointMapEntity = require("../../entities/map/entities/PointMapEntity");
+const LineMapEntity = require("../../entities/map/entities/LineMapEntity");
 const PolygonMapEntity = require("../../entities/map/entities/PolygonMapEntity");
 const {BatteryStateAttribute, StatusStateAttribute, PresetSelectionStateAttribute} = require("../../entities/state/attributes");
 const FanSpeedControlCapability = require("../../core/capabilities/FanSpeedControlCapability");
@@ -34,7 +35,6 @@ const ValetudoDNDConfiguration = require("../../entities/core/ValetudoDNDConfigu
 const {createMaintenanceCapabilities} = require("./runtime/features/maintenance/index.cjs");
 const {stockMapMatchesSaved} = require("./runtime/features/maps/stock-map-stream.cjs");
 const {createMapTransform} = require("./runtime/features/maps/geometry.cjs");
-const {savedGrid, worldToDisplay} = require("./runtime/features/maps/saved-grid-projection.cjs");
 const {validStockVersion} = require("./runtime/features/device-info/stock-version.cjs");
 const {mountWyzeExtensionRoutes} = require("./WyzeExtensionRoutes");
 const WyzeBasicControlCapability = require("./WyzeBasicControlCapability");
@@ -242,11 +242,20 @@ class WyzeCombinedVirtualRestrictions extends CombinedVirtualRestrictionsCapabil
         const info = this.getGrid();
         if (!info?.grid) throw new Error("No active map grid available for restrictions");
         const transform = createMapTransform(info.grid, {flipY: true});
-        const zones = virtualRestrictions?.restrictedZones ?? [];
+        const {restrictedZones: zones = [], virtualWalls: lines = []} = virtualRestrictions;
+        if (!Array.isArray(lines) || !Array.isArray(zones) ||
+            (virtualRestrictions.restrictedZones === undefined && virtualRestrictions.virtualWalls === undefined)) {
+            throw new TypeError("Expected a complete restrictions update");
+        }
         const virwallList = zones.map((zone, idx) => {
             const pts = ["pA", "pB", "pC", "pD"].map(k => transform.toNative(zone.points[k]));
             return {ID: idx + 1, Type: 6, Count: 4, PointList: pts.map(p => ({PointX: p.x, PointY: p.y}))};
         });
+        for (const line of lines) {
+            const pts = [line.points.pA, line.points.pB].map(p => transform.toNative(p));
+            virwallList.push({ID: virwallList.length + 1, Type: 5, Count: 2,
+                PointList: pts.map(p => ({PointX: p.x, PointY: p.y}))});
+        }
         await this.submit("setRestrictions", {virwallList});
     }
 }
@@ -544,7 +553,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
         if (pose) mapMetadata.position = "robot-reported";
         const trail = saved || native ? reportedTrail : undefined;
         if (trail) mapMetadata.path = "robot-reported";
-        const mapKey = incoming ? JSON.stringify([mapMetadata, pose, trail, dock]) : undefined;
+        const mapKey = incoming ? JSON.stringify([mapMetadata, pose, trail, dock, observedMap.restrictions]) : undefined;
         const mapChanged = this.#mapOptions !== incoming || this.#mapObservationKey !== mapKey;
         if (mapChanged) {
             this.#mapOptions = incoming;
@@ -590,19 +599,29 @@ class WyzeValetudoRobot extends ValetudoRobot {
     }
 
     #restrictionEntities(observedMap) {
-        const grid = observedMap?.grid && savedGrid(observedMap.grid);
-        const list = this.#controller.mapSnapshot()?.saved?.restrictions;
-        if (!grid || !Array.isArray(list) || !list.length) return [];
+        const list = observedMap?.restrictions;
+        if (!observedMap?.grid || !Array.isArray(list) || !list.length) return [];
+        let transform;
+        try {
+            transform = createMapTransform(observedMap.grid, {flipY: true});
+        } catch {
+            return [];
+        }
         const out = [];
         for (const r of list) {
-            if (!Array.isArray(r?.points) || r.points.length !== 4) continue;
+            if (!Array.isArray(r?.points) || ![2, 4].includes(r.points.length)) continue;
             const coords = [];
-            for (const p of r.points) {
-                const dp = worldToDisplay(grid, p.x, p.y);
-                if (!dp) { coords.length = 0; break; }
-                coords.push(dp[0], dp[1]);
+            try {
+                for (const p of r.points) {
+                    const dp = transform.toDisplay(p);
+                    coords.push(dp.x, dp.y);
+                }
+            } catch {
+                continue;
             }
-            if (coords.length === 8) {
+            if (coords.length === 4) {
+                out.push(new LineMapEntity({type: LineMapEntity.TYPE.VIRTUAL_WALL, points: coords}));
+            } else if (coords.length === 8) {
                 out.push(new PolygonMapEntity({type: PolygonMapEntity.TYPE.NO_GO_AREA, points: coords}));
             }
         }

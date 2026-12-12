@@ -105,7 +105,7 @@ function permittedCommand(message, allowNativeWrites, bookingPolicy) {
         return allowNativeWrites && exact('cmd', 'type', 'value', 'vacuum_mop_mode') && message.vacuum_mop_mode === 0 &&
             (message.value === 0 || message.value === 1 || message.value === 2);
     }
-    if (message.type === 7) {
+    if (message.type === 6 || message.type === 7) {
         return allowNativeWrites && exact('cmd', 'type', 'value') &&
             (message.value === 0 || message.value === 1 || message.value === 2);
     }

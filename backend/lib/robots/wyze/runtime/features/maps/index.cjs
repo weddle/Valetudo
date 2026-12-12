@@ -148,7 +148,7 @@ class MapObservations {
                         this.#savedCurrentDisplay=projection.options ? Object.freeze({
                             session:this.#epoch, receivedAt:now, sequence:sample.sequence, mapId:report.map.id,
                             provenance:"saved-current", correlation:"header-id-match-only", selector:frame.selector,
-                            constructorOptions:projection.options,
+                            constructorOptions:projection.options, restrictions:report.map.restrictions,
                             grid: Object.freeze({width:report.map.width, height:report.map.height, resolution:report.map.resolution,
                                 minX:report.map.minX, minY:report.map.minY, maxX:report.map.maxX, maxY:report.map.maxY}),
                         }) : null;

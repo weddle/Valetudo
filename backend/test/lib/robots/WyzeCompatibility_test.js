@@ -1,0 +1,155 @@
+"use strict";
+
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {EventEmitter} = require("node:events");
+const {setTimeout: delay} = require("node:timers/promises");
+const {RuntimeController} = require("../../../lib/robots/wyze/runtime/lib/RuntimeController");
+const {ObservationStore} = require("../../../lib/robots/wyze/runtime/lib/ObservationStore");
+const Wyze = require("../../../lib/robots/wyze/WyzeValetudoRobot");
+
+async function fixture(t) {
+    const messages = [];
+    const transport = Object.assign(new EventEmitter(), {
+        async connect() {},
+        close() { this.emit("disconnect"); },
+        async sendJson(message) {
+            messages.push(message);
+            if (this.hold) await new Promise(resolve => { this.release = resolve; });
+        }
+    });
+    const controller = new RuntimeController({transport, store: new ObservationStore(),
+        enableControls: true, allowNativeWrites: true, readTimeoutMs: 10});
+    t.after(() => controller.close());
+    await controller.connect();
+    await delay(60);
+    return {controller, messages, transport};
+}
+
+test("stop supersedes pending pause behind a map query, without overlapping writes", async t => {
+    const {controller, messages, transport} = await fixture(t);
+    transport.hold = true;
+    const query = controller.submit("getSavedMaps").catch(() => {});
+    const before = messages.length;
+    const pause = controller.command("pause");
+    const stop = controller.command("stop");
+    await assert.rejects(controller.command("start"), {code: "ERR_RUNTIME_BUSY"});
+    assert.equal(messages.length, before);
+    transport.hold = false;
+    transport.release();
+    assert.equal((await stop).action, "stop");
+    assert.equal((await pause).action, "stop");
+    assert.deepEqual(messages.slice(before), [{cmd: "set_mode", type: 0, value: 0, vacuum_mop_mode: 0}]);
+    await query;
+});
+
+test("disconnect cancels the pending stop", async t => {
+    const {controller, transport, messages} = await fixture(t);
+    transport.hold = true;
+    const query = controller.command("home").catch(() => {});
+    const stop = controller.command("stop");
+    const before = messages.length;
+    transport.close();
+    await assert.rejects(stop, {code: "ERR_RUNTIME_DISCONNECTED"});
+    transport.release();
+    await query;
+    assert.equal(messages.length, before);
+});
+
+test("start and resume select stock area, exploration and room controls", async t => {
+    const {controller, transport, messages} = await fixture(t);
+    for (const [mode, type] of [[9, 6], [46, 7], [27, 0], [4, 0]]) {
+        transport.emit("frame", {selector: 1, payload: Buffer.from(JSON.stringify({mode}))});
+        for (const [action, value] of [["start", 1], ["resume", 1], ["pause", 2], ["stop", 0]]) {
+            await controller.command(action);
+            assert.equal(messages.at(-1).type, type);
+            assert.equal(messages.at(-1).value, value);
+        }
+        assert.equal(controller.snapshot().status.fields.battary.status, "missing");
+    }
+    transport.emit("frame", {selector: 1, payload: '{"mode":31}'});
+    await assert.rejects(controller.command("start"), {code: "ERR_RUNTIME_ACTION"});
+    await assert.rejects(controller.submit("setRestrictions", {virwallList: [{Type: 5, Count: 2, PointList: []}]}));
+});
+
+test("a virtual wall by itself must never become a clear", async t => {
+    const messages = [];
+    const grid = {width: 100, height: 100, resolution: 0.05, minX: 0, minY: 0, maxX: 5, maxY: 5};
+    const controller = Object.assign(new EventEmitter(), {
+        connect() {}, close() {}, snapshot() { return {}; }, command() {},
+        submit(...args) { messages.push(args); }, maintenanceSnapshot() {}, preferenceSnapshot() {},
+        mapSnapshot() {}, nativeBookingSnapshot() {}, featureAvailability() {},
+        activeDisplayGrid() { return {mapId: 1, grid}; }
+    });
+    const robot = new Wyze({controller, config: {get() { return false; }}, valetudoEventStore: {},
+        enableControls: true, allowNativeWrites: true});
+    t.after(() => robot.shutdown());
+    await robot.startup();
+    const caps = robot.capabilities.CombinedVirtualRestrictionsCapability;
+    const points = {pA: {x: 10, y: 20}, pB: {x: 50, y: 20}};
+    await caps.setVirtualRestrictions({restrictedZones: [], virtualWalls: [{points}]});
+    const [operation, {virwallList}] = messages.at(-1);
+    assert.equal(operation, "setRestrictions");
+    assert.equal(virwallList.length, 1);
+    assert.equal(virwallList[0].Type, 5);
+    assert.equal(virwallList[0].PointList.length, 2);
+    const wall = virwallList[0].PointList.map(p => ({x: p.PointX, y: p.PointY}));
+    robot.parseAndUpdateState({session: 1, nativeDisplay: {
+        grid, session: 1, mapId: 1, restrictions: [{points: wall}],
+        raster: {size: {x: 500, y: 500}, pixelSize: 5, layers: []}
+    }});
+    const line = robot.state.map.entities.find(entity => entity.type === "virtual_wall");
+    assert.deepEqual(line.points, [10, 20, 50, 20]);
+    await assert.rejects(caps.setVirtualRestrictions({}));
+});
+
+test("a stock RobotMap can carry both a line and a polygon in the live display", () => {
+    const {deflateSync} = require("node:zlib");
+    const field = (n, raw) => Buffer.concat([Buffer.from([n * 8 + 2, raw.length]), raw]);
+    const float = (n, value) => {
+        const bytes = Buffer.alloc(5);
+        bytes[0] = n * 8 + 5;
+        bytes.writeFloatLE(value, 1);
+        return bytes;
+    };
+    const header = Buffer.concat([Buffer.from([8, 1, 16, 4, 24, 4]), float(4, 0), float(5, 0),
+        float(6, 0.2), float(7, 0.2), float(8, 0.05)]);
+    const points = [[0.02, 0.03], [0.12, 0.03], [0.12, 0.15], [0.02, 0.15]]
+        .map(([x, y]) => field(4, Buffer.concat([float(1, x), float(2, y)])));
+    const store = new ObservationStore({stockTracking: true});
+    const map = [field(3, header), field(4, field(1, Buffer.alloc(16, 1)))];
+    const ingest = walls => store.ingestFrame({selector: 3, payload: deflateSync(Buffer.concat([...map, ...walls]))});
+    ingest([field(9, Buffer.concat(points.slice(0, 2))), field(9, Buffer.concat(points))]);
+    const report = store.snapshot().stockMap;
+    assert.ok(report.raster);
+    assert.deepEqual(report.restrictions.map(r => r.points.length), [2, 4]);
+    ingest([]);
+    assert.deepEqual(store.snapshot().stockMap.restrictions, []);
+});
+
+test("a delayed Wi-Fi utility does not block pause or allow overlapping changes", async t => {
+    const {controller, messages} = await fixture(t);
+    const {mkdtemp, writeFile, rm} = require("node:fs/promises");
+    const {tmpdir} = require("node:os");
+    const {join} = require("node:path");
+    const dir = await mkdtemp(join(tmpdir(), "wyze-test-"));
+    const previous = process.env.PATH;
+    t.after(async () => {
+        process.env.PATH = previous;
+        await rm(dir, {recursive: true, force: true});
+    });
+    await writeFile(join(dir, "ps"), "#!/bin/sh\nexit 0\n", {mode: 0o700});
+    await writeFile(join(dir, "wpa_cli"), "#!/bin/sh\nsleep 0.25\nexit 1\n", {mode: 0o700});
+    process.env.PATH = dir + ":" + previous;
+    const Wifi = require("../../../lib/robots/wyze/WyzeWifiConfigurationCapability");
+    const wifi = new Wifi({robot: {}});
+    const config = {ssid: "fixture", credentials: {type: "wpa2_psk", typeSpecificSettings: {password: "test-only"}}};
+    let finished = false;
+    const failed = assert.rejects(wifi.setWifiConfiguration(config), /list_networks failed/).then(() => { finished = true; });
+    await assert.rejects(wifi.setWifiConfiguration(config), /already in progress/);
+    await delay(50);
+    await controller.command("pause");
+    assert.equal(messages.at(-1).value, 2);
+    assert.equal(finished, false);
+    await failed;
+});

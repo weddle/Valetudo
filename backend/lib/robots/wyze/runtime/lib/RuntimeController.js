@@ -264,8 +264,16 @@ class RuntimeController extends EventEmitter {
                 break;
             case 'setRestrictions': {
                 nativeWrite = true;
-                const list = params?.virwallList ?? [];
+                const list = params?.virwallList;
                 if (!Array.isArray(list) || list.length > 20) throw new TypeError('Expected 0–20 restrictions');
+                for (const wall of list) {
+                    const count = wall?.Type === 5 ? 2 : wall?.Type === 6 ? 4 : 0;
+                    if (!count || wall.Count !== count || !Array.isArray(wall.PointList) ||
+                        wall.PointList.length !== count || wall.PointList.some(p => !Number.isFinite(p?.PointX) || !Number.isFinite(p?.PointY)) ||
+                        new Set(wall.PointList.map(p => [p.PointX, p.PointY].join(','))).size !== count) {
+                        throw new TypeError('Invalid virtual wall or restricted zone');
+                    }
+                }
                 message = {cmd: 'set_virwall', VirwallCount: list.length, virwallList: list, uuid: randomUUID().replace(/-/g, '').slice(0, 16)};
                 break;
             }
@@ -432,15 +440,30 @@ class RuntimeController extends EventEmitter {
         }
         const s = this.#session;
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
-        if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
-        if (action === 'resume') {
-            const { status, session } = this.snapshot();
-            const mode = status?.fields?.mode;
-            if (status?.session !== session || status?.grade !== 'cache' || mode?.status !== 'ok' || mode.value !== 4) {
-                throw failure('ERR_RUNTIME_NOT_PAUSED', 'Resume requires a paused report in this session cache');
+        if (s.busy) {
+            if (action !== 'pause' && action !== 'stop') {
+                throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             }
+            // One urgent slot per connection. An end supersedes an unsent pause.
+            if (!s.urgent) s.urgent = {...deferred(), action};
+            if (action === 'stop') s.urgent.action = action;
+            return s.urgent.promise;
         }
-        await this.#write(s, CONTROL[action]);
+        const {status, session} = this.snapshot();
+        const field = status?.fields?.mode;
+        const mode = status?.session === session && status?.grade === 'cache' && field?.status === 'ok' ?
+            field.value : undefined;
+        if (action === 'resume' && ![4, 9, 27, 46].includes(mode)) {
+            throw failure('ERR_RUNTIME_NOT_PAUSED', 'Resume requires a supported paused mission in this session');
+        }
+        if (action === 'start' && [31, 37].includes(mode)) {
+            throw failure('ERR_RUNTIME_ACTION', 'End this paused mission before starting a new clean');
+        }
+        let message = CONTROL[action];
+        if (action !== 'home' && ([7, 9, 45, 46].includes(mode))) {
+            message = {cmd: 'set_mode', type: [7, 9].includes(mode) ? 6 : 7, value: message.value};
+        }
+        await this.#write(s, message);
         this.#assertActive(s);
         const receipt = Object.freeze({ status: 'sent-unconfirmed', action });
         this.emit('command', receipt);
@@ -464,6 +487,11 @@ class RuntimeController extends EventEmitter {
             throw err;
         } finally {
             s.busy = false;
+            const urgent = s.urgent;
+            if (urgent && s === this.#session && s.phase === 'connected') {
+                s.urgent = null;
+                this.command(urgent.action).then(urgent.resolve, urgent.reject);
+            }
         }
     }
 
@@ -696,6 +724,8 @@ class RuntimeController extends EventEmitter {
         for (const waiter of s.waiters.values()) {
             waiter.cancellation.reject(reason ?? failure('ERR_RUNTIME_DISCONNECTED', 'RobotApp session ended'));
         }
+        s.urgent?.reject(reason ?? failure('ERR_RUNTIME_DISCONNECTED', 'RobotApp session ended before stop'));
+        s.urgent = null;
         s.ready.reject(reason ?? failure('ERR_RUNTIME_DISCONNECTED', 'RobotApp session ended'));
         return true;
     }

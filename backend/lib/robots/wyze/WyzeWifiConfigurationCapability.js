@@ -1,32 +1,47 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const fs = require("node:fs");
-const {spawn, spawnSync} = require("node:child_process");
+const fs = require("node:fs/promises");
+const {spawn, execFile} = require("node:child_process");
+const {promisify} = require("node:util");
+const run = promisify(execFile);
+const deriveKey = promisify(crypto.pbkdf2);
+const changing = new Set();
 const LinuxWifiConfigurationCapability = require("../common/linuxCapabilities/LinuxWifiConfigurationCapability");
 const Tools = require("../../utils/Tools");
 const ValetudoWifiConfiguration = require("../../entities/core/ValetudoWifiConfiguration");
 const ValetudoWifiStatus = require("../../entities/core/ValetudoWifiStatus");
 
 const WPA_SOCK_DIR = "/etc/wifi/sockets";
-const WATCHDOG_SCRIPT = "/tmp/wyze-wifi-watchdog.sh";
 const WYZE_WIFI_FILE = "/mnt/UDISK/WYZE_WIFI";
 const WYZE_WIFI_TRIGGER = "/tmp/wifi_config";
 
-function wpaCli(iface, args) {
-    const res = spawnSync("wpa_cli", ["-p", WPA_SOCK_DIR, "-i", iface, ...args], {encoding: "utf8", timeout: 5000});
-    if (res.error) throw res.error;
-    if (res.status !== 0) throw new Error(`wpa_cli ${args[0]} failed`);
-    return (res.stdout || "").trim();
+async function wpaCli(iface, args) {
+    try {
+        const {stdout} = await run("wpa_cli", ["-p", WPA_SOCK_DIR, "-i", iface, ...args], {timeout: 5000});
+        return stdout.trim();
+    } catch {
+        throw new Error("wpa_cli " + args[0] + " failed");
+    }
 }
 
-function isApMode() {
-    // Detect AP setup mode strictly via running hostapd: wifiManager creates /tmp/wifi_ap_config
-    // in normal station mode for wyzeIOTserver (which is stubbed out), so marker files false-positive.
-    try {
-        const res = spawnSync("/bin/sh", ["-c", "ps | grep -q '[h]ostapd'"], {timeout: 2000});
-        return res.status === 0;
-    } catch { return false; }
+async function isApMode() {
+    const {stdout} = await run("ps", [], {timeout: 2000});
+    return /\bhostapd\b/.test(stdout);
+}
+
+// Keep rollback independent of the parent process. Pass the script directly
+// so a later attempt cannot replace a running watchdog's instructions.
+function handoff(script, iface) {
+    return new Promise((resolve, reject) => {
+        const child = spawn("/bin/sh", ["-c", script], {detached: true, stdio: "ignore", cwd: "/tmp"});
+        child.once("error", reject);
+        child.once("exit", () => changing.delete(iface));
+        child.once("spawn", () => {
+            child.unref();
+            resolve();
+        });
+    });
 }
 
 class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
@@ -44,7 +59,7 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
     }
 
     async getWifiStatus() {
-        const iwOutput = spawnSync("iw", ["dev", this.networkInterface, "link"], {encoding: "utf8", timeout: 5000});
+        const iwOutput = await run("iw", ["dev", this.networkInterface, "link"], {encoding: "utf8", timeout: 5000});
         const wifiStatus = this.parseIwStdout(iwOutput.stdout || "");
         if (wifiStatus.state === ValetudoWifiStatus.STATE.CONNECTED) {
             wifiStatus.details.ips = Tools.GET_CURRENT_HOST_IP_ADDRESSES().sort().filter(ip => ip !== "127.0.0.1" && ip !== "::1");
@@ -53,6 +68,20 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
     }
 
     async setWifiConfiguration(wifiConfig) {
+        const iface = this.networkInterface;
+        if (!/^[a-zA-Z0-9_.-]+$/.test(iface) || !Number.isSafeInteger(this.testRollbackSeconds) ||
+            this.testRollbackSeconds < 0) throw new Error("Invalid Wi-Fi watchdog settings");
+        if (changing.has(iface)) throw new Error("Wi-Fi configuration already in progress");
+        changing.add(iface);
+        try {
+            await this.#configure(wifiConfig);
+        } catch (error) {
+            changing.delete(iface);
+            throw error;
+        }
+    }
+
+    async #configure(wifiConfig) {
         const ssid = wifiConfig?.ssid;
         const creds = wifiConfig?.credentials;
         if (typeof ssid !== "string" || Buffer.byteLength(ssid, "utf8") < 1 || Buffer.byteLength(ssid, "utf8") > 32) {
@@ -69,21 +98,21 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
         const iface = this.networkInterface;
 
         // Cloud-free AP provisioning handoff to wifiManager State 2 -> State 3 (0x154a4)
-        if (isApMode()) {
+        if (await isApMode()) {
             if (/["\r\n\0]/.test(ssid) || /["\r\n\0]/.test(password)) {
                 throw new Error("AP provisioning SSID and password cannot contain quotes or newlines");
             }
             const tmpFile = `${WYZE_WIFI_FILE}.tmp.${process.pid}`;
             const content = `ssid="${ssid}"\npsk="${password}"\n`;
-            const fd = fs.openSync(tmpFile, "w", 0o600);
+            const fd = await fs.open(tmpFile, "w", 0o600);
             try {
-                fs.writeSync(fd, content, 0, "utf8");
-                fs.fsyncSync(fd);
+                await fd.writeFile(content, "utf8");
+                await fd.sync();
             } finally {
-                fs.closeSync(fd);
+                await fd.close();
             }
-            fs.renameSync(tmpFile, WYZE_WIFI_FILE);
-            fs.writeFileSync(WYZE_WIFI_TRIGGER, "", {mode: 0o600});
+            await fs.rename(tmpFile, WYZE_WIFI_FILE);
+            await fs.writeFile(WYZE_WIFI_TRIGGER, "", {mode: 0o600});
 
             const apWatchdog = [
                 "#!/bin/sh",
@@ -101,23 +130,19 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
                 "done",
                 ""
             ].join("\n");
-            fs.writeFileSync(WATCHDOG_SCRIPT, apWatchdog, {mode: 0o700});
-            const child = spawn("/bin/sh", [WATCHDOG_SCRIPT], {detached: true, stdio: "ignore", cwd: "/tmp"});
-            child.unref();
-            return;
+            return handoff(apWatchdog, iface);
         }
 
         // Station mode: hex SSID + PBKDF2 hex PSK in wpa_supplicant RAM with 30s failure auto-rollback
         const hexSsid = Buffer.from(ssid, "utf8").toString("hex");
-        const hexPsk = crypto.pbkdf2Sync(password, ssid, 4096, 32, "sha1").toString("hex");
+        const hexPsk = (await deriveKey(password, ssid, 4096, 32, "sha1")).toString("hex");
 
-        const existingIds = wpaCli(iface, ["list_networks"])
-            .split("\n").slice(1)
-            .map(l => l.split("\t")[0]?.trim())
-            .filter(id => /^\d+$/.test(id));
-        const currentId = existingIds[0] ?? "0";
+        const networks = await wpaCli(iface, ["list_networks"]);
+        const currentId = networks.split("\n").slice(1).map(row => row.split("\t"))
+            .find(columns => columns[3]?.includes("[CURRENT]"))?.[0];
+        if (!/^\d+$/.test(currentId ?? "")) throw new Error("No current Wi-Fi network for rollback");
 
-        const newIdRaw = wpaCli(iface, ["add_network"]);
+        const newIdRaw = await wpaCli(iface, ["add_network"]);
         if (!/^\d+$/.test(newIdRaw) || newIdRaw === currentId) {
             throw new Error("Unexpected wpa_cli add_network ID");
         }
@@ -130,10 +155,10 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
                 ["set_network", newId, "psk", hexPsk],
                 ["set_network", newId, "scan_ssid", "1"],
             ]) {
-                if (wpaCli(iface, cmd) !== "OK") throw new Error(`wpa_cli ${cmd[2]} rejected`);
+                if (await wpaCli(iface, cmd) !== "OK") throw new Error(`wpa_cli ${cmd[2]} rejected`);
             }
         } catch (err) {
-            try { wpaCli(iface, ["remove_network", newId]); } catch { /* ignore cleanup error */ }
+            try { await wpaCli(iface, ["remove_network", newId]); } catch { /* ignore cleanup error */ }
             throw err;
         }
 
@@ -156,9 +181,11 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
             "iw dev \"$IFACE\" set power_save off >/dev/null 2>&1 || true",
             "OK=0",
             "for i in $(seq 1 30); do",
-            "  ST=$(wpa_cli -p \"$SOCK\" -i \"$IFACE\" status 2>/dev/null | awk -F= '$1==\"wpa_state\"{print $2; exit}')",
+            "  STATUS=$(wpa_cli -p \"$SOCK\" -i \"$IFACE\" status 2>/dev/null)",
+            "  ST=$(echo \"$STATUS\" | awk -F= '$1==\"wpa_state\"{print $2; exit}')",
+            "  ACTIVE=$(echo \"$STATUS\" | awk -F= '$1==\"id\"{print $2; exit}')",
             "  CUR_IP=$(get_ip)",
-            "  if [ \"$ST\" = \"COMPLETED\" ] && [ -n \"$CUR_IP\" ]; then OK=1; break; fi",
+            "  if [ \"$ST\" = \"COMPLETED\" ] && [ \"$ACTIVE\" = \"$NEW_ID\" ] && [ -n \"$CUR_IP\" ]; then OK=1; break; fi",
             "  if [ \"$i\" = \"10\" ] && [ \"$ST\" = \"COMPLETED\" ]; then /etc/wifi/udhcpc_wlan0 restart >/dev/null 2>&1 || true; fi",
             "  sleep 1",
             "done",
@@ -170,15 +197,20 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
             "  sleep \"$ROLLBACK_SEC\"",
             "  rollback",
             "else",
-            "  wpa_cli -p \"$SOCK\" -i \"$IFACE\" remove_network \"$CUR_ID\" >/dev/null 2>&1 || true",
-            "  wpa_cli -p \"$SOCK\" -i \"$IFACE\" save_config >/dev/null 2>&1 || true",
+            "  if ! wpa_cli -p \"$SOCK\" -i \"$IFACE\" save_config 2>/dev/null | grep -qx OK; then",
+            "    rollback",
+            "    exit 1",
+            "  fi",
             "fi",
             ""
         ].join("\n");
 
-        fs.writeFileSync(WATCHDOG_SCRIPT, script, {mode: 0o700});
-        const child = spawn("/bin/sh", [WATCHDOG_SCRIPT], {detached: true, stdio: "ignore", cwd: "/tmp"});
-        child.unref();
+        try {
+            await handoff(script, iface);
+        } catch (err) {
+            await wpaCli(iface, ["remove_network", newId]).catch(() => {});
+            throw err;
+        }
     }
 }
 
