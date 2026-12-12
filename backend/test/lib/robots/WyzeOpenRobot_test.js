@@ -41,6 +41,13 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     for (const bad of [{stage: "unknown"}, {contact: 1}, {retries: -1}, {retries: 256}]) {
         assert.equal(decode({dock: {...dock, ...bad}}).dock, undefined);
     }
+    const settings = {storage: "saved", fan: 1, localMinute: 0, quietEnabled: true, quietActive: true};
+    assert.deepEqual(decode({settings: {...settings, extra: true}, fanLevel: 2}).settings,
+        {...settings, fan: "medium", controllerFan: "low"});
+    assert.equal(decode({settings: settings}).settings, undefined);
+    for (const bad of [{fan: -1}, {quietEnabled: false}, {localMinute: 1440}, {storage: "invalid"}]) {
+        assert.equal(decode({fanLevel: 0, settings: {...settings, ...bad}}).settings, undefined);
+    }
     const report = decode({privateField: "ignore"});
     assert.deepEqual(report, status);
     const session = {phase: "connected", openRobot: {report: report, until: 100}};
@@ -223,15 +230,18 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     assert.deepEqual(ingest(matrix).raster, base.raster);
 });
 
-async function startPair(t) {
+async function startPair(t, persist = false) {
     const dir = fs.mkdtempSync(join(require("node:os").tmpdir(), "open-robot-pair-"));
     const wyzePath = join(dir, "wyze.sock");
     const children = [];
     let robot;
     const launch = name => {
         // Both processes must negotiate the simulation profile before commands work.
-        const child = spawn(join(bin, name), ["--simulate", "--run-dir", dir, "--arm-motors"],
-            {stdio: ["ignore", "ignore", "inherit"]});
+        const args = ["--simulate", "--run-dir", dir, "--arm-motors"];
+        if (persist && name === "wvcr-robotd") {
+            args.push("--state-dir", join(dir, "state"));
+        }
+        const child = spawn(join(bin, name), args, {stdio: ["ignore", "ignore", "inherit"]});
         children.push(child);
     };
     t.after(async () => {
@@ -266,7 +276,7 @@ async function startPair(t) {
     });
     robot = new Wyze({controller: controller, config: {get: function() {
         return false;
-    }}, valetudoEventStore: {}, enableControls: true, allowNativeWrites: true});
+    }}, valetudoEventStore: {}, enableControls: true, allowNativeWrites: true, quietHours: true});
     await robot.startup();
     const status = () => controller.openRobotSnapshot();
     const mode = id => until(() => controller.snapshot().status?.fields?.mode?.value === id, "missing mode " + id);
@@ -276,6 +286,43 @@ async function startPair(t) {
     const basic = robot.capabilities.BasicControlCapability;
     return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until};
 }
+
+test("midnight quiet hours require an explicit Open Robot capability", () => {
+    const {buildMaintenanceCommand, isMaintenanceCommand} =
+        require("../../../lib/robots/wyze/runtime/features/maintenance/commands.cjs");
+    const plan = {enabled: true, start: {hour: 0, minute: 0}, end: {hour: 9, minute: 30}};
+    assert.throws(() => buildMaintenanceCommand("writeQuietHours", plan), /midnight/);
+    const command = buildMaintenanceCommand("writeQuietHours", plan, true);
+    assert.equal(command.cmd, "open_robot_quiet");
+    assert.equal(isMaintenanceCommand(command), false);
+    assert.equal(isMaintenanceCommand(command, {allowNativeWrites: true}), true);
+    assert.equal(isMaintenanceCommand({...command, end_time: 0}, {allowNativeWrites: true}), false);
+});
+
+test("Valetudo confirms native quiet hours and fan settings with local storage", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+}, async t => {
+    const {robot, status, until} = await startPair(t, true);
+    const dnd = robot.capabilities.DoNotDisturbCapability;
+    const settings = () => status()?.settings;
+    const midnight = {hour: 0, minute: 0};
+    const end = {hour: 9, minute: 30};
+    await dnd.setDndConfiguration({enabled: true, start: midnight, end: end});
+    const confirmed = await dnd.getDndConfiguration();
+    assert.equal(confirmed.enabled, true);
+    assert.deepEqual(confirmed.start, midnight);
+    assert.deepEqual(confirmed.end, end);
+    await until(() => settings()?.quietEnabled && settings().storage === "saved", "quiet hours not saved");
+    const report = settings();
+    assert.ok(Number.isInteger(report.localMinute));
+    assert.equal(report.quietActive, report.localMinute < 570);
+    await robot.capabilities.FanSpeedControlCapability.selectPreset("low");
+    await until(() => settings()?.fan === "low" && settings().controllerFan === "low" &&
+        settings().storage === "saved", "fan setting not applied and saved");
+    await dnd.setDndConfiguration({enabled: false, start: {hour: 22, minute: 0}, end: midnight});
+    await until(() => settings()?.quietEnabled === false && !settings().quietActive &&
+        settings().storage === "saved", "quiet hours still enabled");
+});
 
 test("Valetudo drives the isolated pair through cleaning, pause, return and exploration", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 35000

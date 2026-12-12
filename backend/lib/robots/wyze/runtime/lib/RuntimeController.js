@@ -341,7 +341,7 @@ class RuntimeController extends EventEmitter {
                 if (typeof operation !== 'string' || !Object.hasOwn(operations, operation)) {
                     throw failure('ERR_RUNTIME_ACTION', 'Unsupported typed operation');
                 }
-                message = buildMaintenanceCommand(operation, params);
+                message = buildMaintenanceCommand(operation, params, !!this.openRobotSnapshot()?.settings);
                 nativeWrite = operations[operation] === 'native-data-write';
                 if (operation === 'readQuietHours') waitFor = 'quietHours';
                 if (operation === 'readConsumables') waitFor = 'consumables';

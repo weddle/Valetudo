@@ -22,6 +22,14 @@ type Report = null | {stale: true} | {
     armed: boolean;
     backend?: "compatibility" | "simulated" | "serial";
     dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
+    settings?: {
+        storage: "memory" | "saved" | "pending" | "error";
+        fan: string;
+        controllerFan: string;
+        quietEnabled: boolean;
+        quietActive: boolean;
+        localMinute: number | null;
+    };
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -49,6 +57,9 @@ type Report = null | {stale: true} | {
 const coordinates = ([x, y, yaw]: Pose) =>
     `${x.toFixed(2)} m, ${y.toFixed(2)} m, ${Math.round(yaw * 180 / Math.PI)}°`;
 
+const clock = (minutes: number) =>
+    [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, "0")).join(":");
+
 /** Latest advisory report. Actual interlocks and command expiry live on the robot. */
 const OpenRobotStatus = (): React.ReactElement | null => {
     const {data, isError} = useQuery({
@@ -68,8 +79,12 @@ const OpenRobotStatus = (): React.ReactElement | null => {
 
     const job = data.mission;
     const dock = data.dock;
+    const prefs = data.settings;
     const leaving = dock?.stage === "depart" || dock?.stage === "blocked";
     const warnings = [
+        prefs?.storage === "error" && "Could not save settings · Retrying",
+        prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
+        prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
         data.localizing && "Verifying saved map · motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
@@ -108,12 +123,22 @@ const OpenRobotStatus = (): React.ReactElement | null => {
             )}
             <Box component="details" sx={{fontSize: "0.875rem"}}>
                 <Box component="summary" sx={{cursor: "pointer"}}>
-                    Sensor and map details
+                    Robot, sensor and map details
                 </Box>
                 <Typography variant="body2">
                     {data.scans} scans · {data.frontRangeM === null ? "No front range" :
                         `Nearest front return ${data.frontRangeM.toFixed(2)} m`}
                 </Typography>
+                {prefs && <>
+                    <Typography variant="body2">
+                        Settings · {{memory: "This session", saved: "Saved locally", pending: "Saving", error: "Save failed"}[prefs.storage]}
+                        {" · Fan preset "}{prefs.controllerFan}
+                    </Typography>
+                    <Typography variant="body2">
+                        Robot time · {prefs.localMinute === null ? "Unavailable" : clock(prefs.localMinute)}
+                        {" · Quiet hours "}{prefs.quietActive ? "active" : prefs.quietEnabled ? "scheduled" : "off"}
+                    </Typography>
+                </>}
                 <Typography variant="body2">Map position · {coordinates(data.pose)}</Typography>
                 <Typography variant="body2">Wheel odometry · {coordinates(data.odom)}</Typography>
                 {data.backend && <Typography variant="body2">

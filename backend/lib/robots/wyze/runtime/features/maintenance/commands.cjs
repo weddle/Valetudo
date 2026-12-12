@@ -17,7 +17,7 @@ const operations = Object.freeze({
     readConsumables: READ, readQuietHours: READ,
     resetConsumable: NATIVE_WRITE, writeQuietHours: NATIVE_WRITE,
 });
-function buildMaintenanceCommand(operation, params) {
+function buildMaintenanceCommand(operation, params, localQuietHours = false) {
     switch (operation) {
         case 'readConsumables':
         case 'readQuietHours':
@@ -38,10 +38,11 @@ function buildMaintenanceCommand(operation, params) {
             }
             const start = minuteOfDay(params.start);
             const end = minuteOfDay(params.end);
-            // The evaluator silently substitutes 23:00–09:00 if either
-            // ordinary endpoint is zero. Do not submit a mismatched schedule.
-            if (start === 0 || end === 0 || start === end) throw new RangeError('Quiet-hours endpoints must be distinct and not midnight');
-            return Object.freeze({cmd: 'set_mute_setting', mute: Number(params.enabled),
+            const midnight = start === 0 || end === 0;
+            if (start === end) throw new RangeError('Quiet-hours endpoints must be distinct');
+            // Stock silently substitutes 23:00–09:00 for a midnight endpoint.
+            if (midnight && !localQuietHours) throw new RangeError('Stock quiet hours cannot start or end at midnight');
+            return Object.freeze({cmd: midnight ? 'open_robot_quiet' : 'set_mute_setting', mute: Number(params.enabled),
                 start_time: start, end_time: end, mute_type: 0});
         }
         default: throw new TypeError('Unsupported maintenance operation');
@@ -55,6 +56,10 @@ function isMaintenanceCommand(message, {allowNativeWrites = false} = {}) {
         case 'get_mute_setting': return exact(message, 'cmd');
         case 'set_consumables': return allowNativeWrites === true && exact(message, 'cmd', 'resetType') &&
             [1, 2, 3].includes(message.resetType);
+        case 'open_robot_quiet': return allowNativeWrites === true &&
+            exact(message, 'cmd', 'mute', 'start_time', 'end_time', 'mute_type') &&
+            uint(message.mute, 1) && message.mute_type === 0 && uint(message.start_time, 1439) &&
+            uint(message.end_time, 1439) && (message.start_time === 0) !== (message.end_time === 0);
         case 'set_mute_setting': return allowNativeWrites === true &&
             exact(message, 'cmd', 'mute', 'start_time', 'end_time', 'mute_type') &&
             uint(message.mute, 1) && ((message.start_time === 0 && message.end_time === 1440 && message.mute_type === 1) ||

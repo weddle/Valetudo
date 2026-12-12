@@ -72,6 +72,27 @@ function docking(value) {
     return Object.freeze({stage: value.stage, contact: value.contact, retries: value.retries});
 }
 
+function preferences(value, fanLevel) {
+    if (!["memory", "saved", "pending", "error"].includes(value?.storage) ||
+        ![0, 1, 2].includes(fanLevel) || ![0, 1, 2].includes(value.fan) ||
+        typeof value.quietActive !== "boolean" || typeof value.quietEnabled !== "boolean" ||
+        (value.quietActive && !value.quietEnabled) ||
+        (value.localMinute !== null && (!Number.isInteger(value.localMinute) ||
+            value.localMinute < 0 || value.localMinute >= 1440))) {
+        return null;
+    }
+
+    const presets = ["high", "medium", "low"];
+    return Object.freeze({
+        storage: value.storage,
+        fan: presets[value.fan],
+        controllerFan: presets[fanLevel],
+        quietEnabled: value.quietEnabled,
+        quietActive: value.quietActive,
+        localMinute: value.localMinute
+    });
+}
+
 function decode(payload) {
     if (!Buffer.isBuffer(payload) || payload.length > 4096) {
         return null;
@@ -99,9 +120,11 @@ function decode(payload) {
     const floors = catalog(r.floors);
     const job = mission(r.mission);
     const dock = docking(r.dock);
+    const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,
         ...(dock ? {dock: dock} : {}),
+        ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),
         ...(floors && typeof r.idle === "boolean" && typeof r.localizing === "boolean" ?

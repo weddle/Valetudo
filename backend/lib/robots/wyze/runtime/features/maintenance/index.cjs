@@ -11,7 +11,7 @@ const metadata = ({session, grade, receivedAt, sourceFreshness}) => ({session, g
 
 // Dependency injection keeps the offline codecs independent of the pinned Valetudo stage.
 function createMaintenanceCapabilities({robot, submit, readSnapshot, upstream,
-    quietHours = false, allowNativeWrites = false} = {}) {
+    localQuietHours = () => Boolean(false), quietHours = false, allowNativeWrites = false} = {}) {
     if (typeof submit !== 'function' || typeof readSnapshot !== 'function' ||
         typeof upstream?.CurrentStatisticsCapability !== 'function' || typeof upstream?.ValetudoDataPoint !== 'function') {
         throw new TypeError('Expected typed maintenance callbacks and pinned statistics classes');
@@ -54,9 +54,16 @@ function createMaintenanceCapabilities({robot, submit, readSnapshot, upstream,
             }
             async setDndConfiguration({enabled, start, end} = {}) {
                 const params = {enabled, start, end};
-                buildMaintenanceCommand('writeQuietHours', params);
+                buildMaintenanceCommand('writeQuietHours', params, localQuietHours());
                 const receipt = await submit('writeQuietHours', params);
                 if (receipt?.status !== 'sent-unconfirmed') throw unavailable('No quiet-hours submission receipt');
+                if (localQuietHours()) {
+                    const current = await this.getDndConfiguration();
+                    if (current.enabled !== enabled || current.start.hour !== start.hour || current.start.minute !== start.minute ||
+                        current.end.hour !== end.hour || current.end.minute !== end.minute) {
+                        throw unavailable('Quiet-hours readback did not match');
+                    }
+                }
             }
         }
         result.push(new QuietHours({robot}));

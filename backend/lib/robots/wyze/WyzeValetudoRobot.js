@@ -403,6 +403,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
         this.#bookingPolicy = Object.freeze({allowNativeBookingEdits: this.#allowNativeWrites && allowNativeBookingEdits === true,
             allowNativeBookingReconciliation: this.#allowNativeWrites && allowNativeBookingReconciliation === true});
         const maintenance = createMaintenanceCapabilities({robot: this, submit: this.#submit,
+            localQuietHours: () => !!this.#controller.openRobotSnapshot?.()?.settings,
             readSnapshot: () => this.#controller.maintenanceSnapshot(), quietHours, allowNativeWrites: this.#allowNativeWrites,
             upstream: {CurrentStatisticsCapability, ValetudoDataPoint, DoNotDisturbCapability, ValetudoDNDConfiguration}});
         maintenance.forEach(capability => this.registerCapability(capability));
