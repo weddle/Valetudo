@@ -274,10 +274,11 @@ test("Valetudo drives the isolated pair through cleaning, pause, return and expl
     await until(() => controller.preferenceSnapshot()?.fan?.value === "low", "missing low fan preset");
     await basic.start();
     await mode(1);
-    await until(() => status()?.frontFresh && status()?.odom[0] > 0.02, "no simulated wheel travel");
+    await until(() => status()?.frontFresh && Math.hypot(...status().odom.slice(0, 2)) > 0.02, "no simulated wheel travel");
     await until(() => status()?.mission?.toolSeconds > 0 && status().mission.cleanedCm2 > 0, "missing tool estimates");
     const progress = status().mission;
     const stats = await robot.capabilities.CurrentStatisticsCapability.getStatistics();
+    assert.ok(progress.waypointsTotal > 0, "blank-map cleaning must acquire a coverage plan");
     assert.equal(stats.find(d => d.type === "time").value, progress.toolSeconds);
     assert.equal(stats.find(d => d.type === "area").value, progress.cleanedCm2);
     await basic.pause();
