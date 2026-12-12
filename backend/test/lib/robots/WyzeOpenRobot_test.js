@@ -84,6 +84,22 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         backend: backend, idle: true, localizing: true, recoveryRequired: true,
         floors: {slots: {}, requestId: null, result: "idle", startup: startup}
     });
+    const saved = {slots: {1: "Home"}, revisions: {1: id}, dockSlots: [1], requestId: null, result: "idle"};
+    const hint = {backend: "simulated", idle: true, localizing: true, floors: saved,
+        dock: {stage: "idle", contact: true, retries: 0},
+        localization: {seed: "dock", dockObserved: true, matched: 1, required: 3}};
+    assert.deepEqual(decode(hint).localization, hint.localization);
+    assert.deepEqual(decode(hint).floors.dockSlots, [1]);
+    for (const invalid of [[1, 1], [2], ["1"], null]) {
+        assert.equal(decode({...hint, floors: {...saved, dockSlots: invalid}}).floors.dockSlots, undefined);
+    }
+    for (const change of [{seed: "saved"}, {seed: "waiting"}, {dockObserved: false}, {matched: 3}, {required: 1}]) {
+        assert.equal(decode({...hint, localization: {...hint.localization, ...change}}).localization, undefined);
+    }
+    for (const change of [{localizing: false}, {telemetryFresh: false}, {backend: "compatibility"},
+        {recoveryRequired: true}, {dock: {...hint.dock, contact: false}}]) {
+        assert.equal(decode({...hint, ...change}).localization, undefined);
+    }
     const failed = {slot: 3, failed: true};
     assert.deepEqual(reportWithStartup(failed).floors.startup, failed);
     assert.equal(reportWithStartup(failed).recoveryRequired, true);
@@ -806,7 +822,7 @@ test("Wyze low battery blocks new jobs and still allows return and stop", {
 test("Valetudo sees contact release and automatic reseating on the simulated dock", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
 }, async t => {
-    const {basic, robot, event, status, until} = await startPair(t);
+    const {basic, robot, event, status, until, controller, chassis} = await startPair(t, true, true, true);
     const attribute = name => robot.state.getFirstMatchingAttribute({attributeClass: name});
     const seated = () => status()?.dock?.contact && status()?.idle &&
         attribute("StatusStateAttribute")?.value === "docked" &&
@@ -819,15 +835,30 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
     assert.equal(attribute("BatteryStateAttribute").flag, "none");
     event("clear");
     await until(seated, "contact did not recover");
+    await until(() => status()?.localization?.dockObserved, "station pose not observed");
     await basic.start();
     await until(() => status()?.dock?.stage === "depart" && status().odom[0] < -0.07 &&
         !status().dock.contact, "missing departure");
     await basic.stop();
     await until(() => status()?.idle && attribute("StatusStateAttribute")?.value === "idle", "missing stop");
     assert.equal(attribute("BatteryStateAttribute").flag, "none");
+    const result = await controller.submit("openRobotFloor", {action: "save", slot: 1, name: "Station"});
+    assert.deepEqual(result.dockSlots, [1]);
     await basic.home();
     await until(() => status()?.dock?.stage === "approach", "missing approach");
     await until(seated, "missing automatic reseating");
+    const before = chassis();
+    const [floor] = await robot.capabilities.MapSnapshotCapability.getSnapshots();
+    event("lidar-off");
+    await robot.capabilities.MapSnapshotCapability.restoreSnapshot(floor);
+    await until(() => status()?.localization?.seed === "waiting", "no wait for live scans");
+    assert.equal(status().timer.ticket, null);
+    event("clear");
+    await until(() => status()?.localization?.seed === "dock" && status().localization.matched > 0, "missing station match");
+    await until(() => status()?.localizing === false && status().timer.ticket, "no location after reseating");
+    assert.ok(Math.abs(status().pose[0]) < 0.05);
+    assert.equal(chassis().motionCount, before.motionCount);
+    assert.equal(chassis().poweredToolWrites, before.poweredToolWrites);
     assert.equal(status().statistics.count, 0);
     assert.equal(status().motionFault, false);
 });

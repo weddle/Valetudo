@@ -65,16 +65,33 @@ function catalog(floors, native) {
     }
     const revisions = native && floors.revisions && typeof floors.revisions === "object" && !Array.isArray(floors.revisions) &&
         Object.entries(floors.revisions).every(([slot, id]) => Object.hasOwn(floors.slots, slot) && validRequestId(id));
+    const dockSlots = revisions && Array.isArray(floors.dockSlots) && floors.dockSlots.length <= 5 &&
+        new Set(floors.dockSlots).size === floors.dockSlots.length &&
+        floors.dockSlots.every(slot => Number.isInteger(slot) && Object.hasOwn(floors.revisions, slot));
     const choice = floors.startup;
     const startup = native && choice && typeof choice.failed === "boolean" &&
         (choice.slot === null || (Number.isInteger(choice.slot) && choice.slot >= 1 && choice.slot <= 5));
     return Object.freeze({
         ...(startup ? {startup: Object.freeze({slot: choice.slot, failed: choice.failed})} : {}),
         ...(revisions ? {revisions: Object.freeze(floors.revisions)} : {}),
+        ...(dockSlots ? {dockSlots: Object.freeze(floors.dockSlots)} : {}),
         slots: Object.freeze(floors.slots),
         requestId: floors.requestId,
         result: floors.result
     });
+}
+
+function localization(r, dock) {
+    const v = r.localization;
+    if (typeof v?.dockObserved !== "boolean" || v.required !== 3 || !Number.isInteger(v.matched) ||
+        v.matched < 0 || v.matched >= v.required || ![null, "waiting", "saved", "dock"].includes(v.seed) ||
+        (v.seed !== null) !== (r.localizing === true && !r.recoveryRequired) ||
+        ((v.seed === "waiting" || v.seed === null) && v.matched !== 0) ||
+        (v.seed === "dock" && (!v.dockObserved || !dock?.contact)) ||
+        (v.seed === "saved" && (!dock || (dock.contact && v.dockObserved)))) {
+        return null;
+    }
+    return Object.freeze({dockObserved: v.dockObserved, seed: v.seed, matched: v.matched, required: v.required});
 }
 
 function mission(value) {
@@ -210,6 +227,7 @@ function decode(payload) {
     const mapping = native && r.idle === false && job?.kind === "explore" && exploration(r.exploration);
     const totals = native && statistics(r.statistics);
     const dock = r.telemetryFresh && docking(r.dock);
+    const position = native && floors && localization(r, dock);
     const battery = r.telemetryFresh && power(r.battery);
     const audio = native && audioStatus(r.audio, r.backend);
     const navigation = native && Navigation.decode(r.navigation);
@@ -242,6 +260,7 @@ function decode(payload) {
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
         ...(native && r.telemetryFresh && typeof r.wheelAckPending === "boolean" ?
             {wheelAckPending: r.wheelAckPending} : {}),
+        ...(position ? {localization: position} : {}),
         ...(routeFault ? {routeFault: r.routeFault} : {}),
         ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
         ...(settings ? {settings: settings} : {}),

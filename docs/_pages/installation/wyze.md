@@ -62,7 +62,7 @@ When paired with [Open Robot userspace firmware](https://github.com/weddle/wvcr2
 
 Under **Robot Settings → Quirks → Live map detail**, Automatic displays the 2.5 cm WVC2 layer when present. Select 5 cm to reduce display processing on a small device. The choice applies to the next map received and resets when Valetudo restarts. Leave Everest on its default stock export so both grids are available. Changing detail keeps the same physical dimensions, virtual restrictions and command coordinates. The high-detail layer groups walls, cliff returns and bumper contacts as obstacles.
 
-With a reporting Open Robot floor service, **Controls → Saved floors** offers five named snapshots. Save while idle to keep the current map and its room labels, virtual walls and restrictions. Load near the position where the robot was when it saved the floor. Motion is inhibited during scan confirmation. Check the pose and restrictions before cleaning. The default firmware map directory is in RAM. Use the Open Robot firmware guide for persistence options.
+With a reporting Open Robot floor service, **Controls → Saved floors** offers five named snapshots. Save while idle to keep the current map and its room labels, virtual walls and restrictions. Load near the position where the robot was when it saved the floor. If the editor shows a saved charger position, the robot can also verify its location while seated at the original charger. The match still requires three agreeing scans. If the charger moved, load near the saved position while undocked. Motion is inhibited during scan confirmation. Check the pose and restrictions before cleaning. The default firmware map directory is in RAM. Use the Open Robot firmware guide for persistence options.
 
 Loading or starting a blank map discards unsaved changes to the working map. Deleting a snapshot leaves the working map intact. Resetting the working map clears its restrictions and preserves saved floors. If a command times out, check the list before retrying.
 
@@ -71,6 +71,10 @@ The consumable controls use minute estimates from the current Open Robot session
 With the matching native hardwared and robotd pair, **Statistics** shows cumulative cleaning time, estimated area and run count. Recent runs include the outcome, estimated time with tools powered and area swept. Coverage completion and seated dock contact are separate events. Starting and stopping a cleaning job with no tool use does not count. Pausing and resuming a job counts once.
 
 The robot retains five summaries plus totals when configured with a state directory. Without one, the totals cover the current session. Clock readings before 2020 display as unknown. The robot never stores a map or a room name in the cleaning history. A consumable reset leaves these totals unchanged.
+
+### Room order and repeat passes
+
+With matching native firmware, select rooms on the live map in cleaning order and use the pass button to choose one to three passes. The zone tool also supports up to three passes. **Controls** shows the pass number and the current target room for ordered cleaning. The Timers page offers the same options for saved, confirmed room layouts. Earlier versions keep their single-pass controls. Editing restrictions cancels remaining work on an extended job. Check the new map and start a new selection.
 
 ### Go To
 

@@ -9,6 +9,7 @@ import {valetudoAPI} from "../api";
 export interface FloorCatalog {
     slots: Record<number, string>;
     revisions?: Record<number, string>;
+    dockSlots?: number[];
     startup?: {slot: number | null; failed: boolean};
     result: "idle" | "ok" | "busy" | "storage" | "invalid" | "unavailable" | "pending";
 }
@@ -80,13 +81,17 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
             default: return !existing;
         }
     };
+    const dockSaved = catalog.dockSlots?.includes(slot);
+    const placement = dockSaved ?
+        "Place the robot on its original charger or near the saved position. Check the map alignment before starting." :
+        "Place the robot near the saved position.";
     const explain = {
         save: existing ? `Replace “${existing}” with the current map, rooms and restrictions?` :
             "Save the current map, rooms and restrictions in this slot?",
-        restore: `Load “${existing}”? Unsaved changes will be lost. Place the robot near the saved position. Motion stays blocked while it verifies the map.`,
+        restore: `Load “${existing}”? Unsaved changes will be lost. ${placement} Motion stays blocked while it verifies the map.`,
         rename: `Choose a new name for “${existing}”.`,
         delete: `Permanently delete “${existing}”? The working map will remain unchanged.`,
-        pin: `Load the saved version of “${existing}” at every restart? Place the robot near the saved position. Unsaved changes will be lost on restart. Schedules may run once localization succeeds.`,
+        pin: `Load the saved version of “${existing}” at every restart? ${placement} Unsaved changes will be lost on restart. Schedules may run once localization succeeds.`,
         unpin: "Stop loading a saved map at startup? The next restart will begin with a blank map and no virtual restrictions. Saved floors will remain available.",
         new: "Discard the working map and its virtual restrictions? This leaves saved maps intact. Check the new map before cleaning."
     };
@@ -132,6 +137,9 @@ const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): Rea
                     </Button>
                 ))}
             </Stack>
+            {existing && catalog.dockSlots && <Typography variant="caption">
+                {dockSaved ? "Saved charger position available" : "Load near the saved robot position"}
+            </Typography>}
             {!idle && <Typography variant="caption">Stop the mission before saving or loading a floor.</Typography>}
             {busy && <Typography variant="caption">Waiting for the robot…</Typography>}
             {request.isError && <Alert severity="warning">No confirmation. Check the floor list before retrying.</Alert>}

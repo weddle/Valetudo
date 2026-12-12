@@ -69,6 +69,7 @@ type Report = null | {stale: true} | {
     targets?: {job: {current: number; total: number; ordered: boolean; room: number | null} | null};
     spot?: {mapped: boolean};
     recoveryRequired?: boolean;
+    localization?: {seed: "waiting" | "dock" | "saved" | null; matched: number; required: number; dockObserved: boolean};
     statistics?: OpenRobotHistory & {count: number};
     navigation?: {target: [number, number] | null; outcome: "arrived" | "cancelled" | null};
     mission?: {
@@ -166,6 +167,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
     const dock = data.dock;
     const prefs = data.settings;
     const battery = data.battery;
+    const position = data.localization;
     const leaving = dock?.stage === "depart" || dock?.stage === "blocked";
     const warnings = [
         data.dustbinInstalled === false && "Dustbin missing · Install it before starting or resuming",
@@ -225,6 +227,10 @@ const OpenRobotStatus = (): React.ReactElement | null => {
             </Typography>}
             {job?.kind === "idle" && data.navigation?.outcome === "arrived" && <Typography variant="body2">
                 Reached destination
+            </Typography>}
+            {position?.seed && <Typography variant="body2">
+                {position.seed === "waiting" ? "Waiting for fresh scans and stable charger contact data" :
+                    `Checking ${position.seed === "dock" ? "charger" : "saved robot"} position · ${position.matched} of ${position.required} scans agree`}
             </Typography>}
             {data.timer?.fan && <Typography variant="body2">
                 Timer fan speed · {data.timer.fan} · This run only
