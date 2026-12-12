@@ -63,6 +63,15 @@ function mission(value) {
     });
 }
 
+function docking(value) {
+    if (!["idle", "transit", "align", "approach", "backout", "docked", "failed"].includes(value?.stage) ||
+        typeof value.contact !== "boolean" || !Number.isInteger(value.retries) ||
+        value.retries < 0 || value.retries > 255) {
+        return null;
+    }
+    return Object.freeze({stage: value.stage, contact: value.contact, retries: value.retries});
+}
+
 function decode(payload) {
     if (!Buffer.isBuffer(payload) || payload.length > 4096) {
         return null;
@@ -89,8 +98,10 @@ function decode(payload) {
     const {main_brush, side_brush, filter} = r.usageMinutes;
     const floors = catalog(r.floors);
     const job = mission(r.mission);
+    const dock = docking(r.dock);
     return Object.freeze({
         version: 1,
+        ...(dock ? {dock: dock} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),
         ...(floors && typeof r.idle === "boolean" && typeof r.localizing === "boolean" ?

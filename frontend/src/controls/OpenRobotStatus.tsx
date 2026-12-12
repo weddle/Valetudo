@@ -11,10 +11,16 @@ const missionNames = {
     explore: "Mapping", return: "Returning to dock"
 };
 
+const dockStages = {
+    idle: "Idle", transit: "Navigating to dock", align: "Searching for dock signal",
+    approach: "Approaching contacts", backout: "Backing away", docked: "Docked", failed: "Docking failed"
+};
+
 type Report = null | {stale: true} | {
     stale: false;
     armed: boolean;
     backend?: "compatibility" | "simulated" | "serial";
+    dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -64,7 +70,8 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         data.localizing && "Verifying saved map · motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
-        data.motionFault && "Motion interrupted",
+        data.dock?.stage === "failed" ? "Docking failed · Check the path and dock before retrying" :
+            data.motionFault && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
         !data.frontFresh && !data.idle && "Front scan unavailable"
     ].filter(Boolean);
@@ -81,6 +88,11 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {job.waypointsTotal > 0 && ["clean", "zones", "rooms"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
             </Typography>}
+            {data.dock && data.telemetryFresh && (data.dock.contact || job?.kind === "return") &&
+                <Typography variant="body2">
+                    {data.dock.contact ? "Dock contact detected" : dockStages[data.dock.stage]}
+                    {data.dock.retries > 0 && ` · Retries ${data.dock.retries}`}
+                </Typography>}
             {job && (job.toolSeconds > 0 || job.cleanedCm2 > 0) && <Typography variant="body2">
                 {job.kind === "idle" ? "Last run" : "This run"} · Estimated {(job.cleanedCm2 / 10000).toFixed(2)} m²
                 {" · "}{Math.floor(job.toolSeconds / 60)}m {job.toolSeconds % 60}s of brush use

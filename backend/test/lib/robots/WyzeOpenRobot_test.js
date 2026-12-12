@@ -34,6 +34,11 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     for (const bad of [{kind: "bad"}, {paused: 1}, {cleanedCm2: -1}, {waypointsDone: 8}]) {
         assert.equal(decode({idle: false, mission: {...mission, ...bad}}).mission, undefined);
     }
+    const dock = {stage: "failed", contact: false, retries: 3};
+    assert.deepEqual(decode({dock: {...dock, extra: 0}}).dock, dock);
+    for (const bad of [{stage: "unknown"}, {contact: 1}, {retries: -1}, {retries: 256}]) {
+        assert.equal(decode({dock: {...dock, ...bad}}).dock, undefined);
+    }
     const report = decode({privateField: "ignore"});
     assert.deepEqual(report, status);
     const session = {phase: "connected", openRobot: {report: report, until: 100}};
@@ -291,6 +296,8 @@ test("Valetudo drives the isolated pair through cleaning, pause, return and expl
     await mode(0);
     await basic.home();
     await mode(5);
+    await until(() => status()?.dock?.stage === "transit", "missing return progress");
+    assert.equal(status().dock.contact, false);
     await basic.pause();
     await mode(4);
     await until(() => status()?.mission?.kind === "return" && status().mission.paused, "missing paused return");
