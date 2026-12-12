@@ -5,13 +5,13 @@ const fs = require("node:fs");
 const OpenRobot = require("../../../lib/robots/wyze/runtime/lib/OpenRobotStatus");
 const Wyze = require("../../../lib/robots/wyze/WyzeValetudoRobot");
 const {createServer} = require("node:net");
+const {execFileSync, spawn} = require("node:child_process");
 const {join} = require("node:path");
 const {ObservationStore} = require("../../../lib/robots/wyze/runtime/lib/ObservationStore");
 const {once} = require("node:events");
 const {RobotAppTransport} = require("../../../lib/robots/wyze/runtime/lib/RobotAppTransport");
 const {RuntimeController} = require("../../../lib/robots/wyze/runtime/lib/RuntimeController");
 const {setTimeout: delay} = require("node:timers/promises");
-const {spawn} = require("node:child_process");
 const {test} = require("node:test");
 
 test("reject invalid or expired Open Robot reports and isolate connection sessions", () => {
@@ -40,6 +40,12 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     for (const bad of [{stage: "unknown"}, {contact: 1}, {retries: -1}, {retries: 256}]) {
         assert.equal(decode({dock: {...dock, ...bad}}).dock, undefined);
+    }
+    const battery = {level: "reserve", decivolts: 136};
+    assert.deepEqual(decode({battery: battery}).battery, {level: "reserve", volts: 13.6});
+    assert.equal(decode({battery: battery, telemetryFresh: false}).battery, undefined);
+    for (const bad of [{level: "empty"}, {decivolts: 1.2}, {decivolts: 256}, {decivolts: -1}]) {
+        assert.equal(decode({battery: {...battery, ...bad}}).battery, undefined);
     }
     const settings = {storage: "saved", fan: 1, localMinute: 0, quietEnabled: true, quietActive: true};
     assert.deepEqual(decode({settings: {...settings, extra: true}, fanLevel: 2}).settings,
@@ -284,7 +290,12 @@ async function startPair(t, persist = false) {
     assert.equal(status().backend, "simulated");
     assert.equal(status().armed, true);
     const basic = robot.capabilities.BasicControlCapability;
-    return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until};
+    // Node's dgram supports IP only. Use the standard Python Unix datagram
+    // client to inject a sensor event into this private simulated chassis.
+    const event = value => execFileSync("python3", ["-c",
+        "import socket, sys; socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).sendto(sys.argv[2].encode(), sys.argv[1])",
+        join(dir, "sim.sock"), value], {timeout: 2000});
+    return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until, event: event};
 }
 
 test("midnight quiet hours require an explicit Open Robot capability", () => {
@@ -322,6 +333,30 @@ test("Valetudo confirms native quiet hours and fan settings with local storage",
     await dnd.setDndConfiguration({enabled: false, start: {hour: 22, minute: 0}, end: midnight});
     await until(() => settings()?.quietEnabled === false && !settings().quietActive &&
         settings().storage === "saved", "quiet hours still enabled");
+});
+
+test("Wyze low battery blocks new jobs and still allows return and stop", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 15000
+}, async t => {
+    const {robot, basic, status, until, event, mode} = await startPair(t);
+    assert.deepEqual(status().battery, {level: "normal", volts: 15.8});
+    event("low");
+    await until(() => status()?.battery?.level === "reserve", "no battery reserve report");
+    assert.equal(status().idle, true);
+    await assert.rejects(basic.start(), {code: "ERR_RUNTIME_BATTERY"});
+    await assert.rejects(robot.capabilities.MappingPassCapability.startMapping(), {code: "ERR_RUNTIME_BATTERY"});
+    await basic.home();
+    await mode(5);
+    await basic.pause();
+    await mode(4);
+    await until(() => status()?.mission?.paused, "return not paused");
+    await basic.start();
+    await mode(5);
+    event("critical");
+    await until(() => status()?.battery?.level === "blocked", "no critical voltage report");
+    await assert.rejects(basic.home(), {code: "ERR_RUNTIME_BATTERY"});
+    await basic.stop();
+    await mode(0);
 });
 
 test("Valetudo drives the isolated pair through cleaning, pause, return and exploration", {

@@ -72,6 +72,14 @@ function docking(value) {
     return Object.freeze({stage: value.stage, contact: value.contact, retries: value.retries});
 }
 
+function power(value) {
+    if (!["normal", "low", "reserve", "blocked"].includes(value?.level) ||
+        !Number.isInteger(value.decivolts) || value.decivolts < 0 || value.decivolts > 255) {
+        return null;
+    }
+    return Object.freeze({level: value.level, volts: value.decivolts / 10});
+}
+
 function preferences(value, fanLevel) {
     if (!["memory", "saved", "pending", "error"].includes(value?.storage) ||
         ![0, 1, 2].includes(fanLevel) || ![0, 1, 2].includes(value.fan) ||
@@ -120,10 +128,12 @@ function decode(payload) {
     const floors = catalog(r.floors);
     const job = mission(r.mission);
     const dock = docking(r.dock);
+    const battery = r.telemetryFresh && power(r.battery);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,
         ...(dock ? {dock: dock} : {}),
+        ...(battery ? {battery: battery} : {}),
         ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),

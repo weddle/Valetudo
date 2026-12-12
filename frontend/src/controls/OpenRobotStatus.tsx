@@ -22,6 +22,7 @@ type Report = null | {stale: true} | {
     armed: boolean;
     backend?: "compatibility" | "simulated" | "serial";
     dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
+    battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
     settings?: {
         storage: "memory" | "saved" | "pending" | "error";
         fan: string;
@@ -80,8 +81,12 @@ const OpenRobotStatus = (): React.ReactElement | null => {
     const job = data.mission;
     const dock = data.dock;
     const prefs = data.settings;
+    const battery = data.battery;
     const leaving = dock?.stage === "depart" || dock?.stage === "blocked";
     const warnings = [
+        battery?.level === "blocked" && "Battery voltage out of range or recovering · Motion blocked",
+        battery?.level === "low" && "Low battery · Recharge before starting a new task",
+        battery?.level === "reserve" && "Battery reserve · Only return to dock is available",
         prefs?.storage === "error" && "Could not save settings · Retrying",
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
@@ -117,7 +122,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {" · "}{Math.floor(job.toolSeconds / 60)}m {job.toolSeconds % 60}s of brush use
             </Typography>}
             {warnings.length > 0 && (
-                <Alert severity={data.cliffOrDrop || data.motionFault ? "error" : "warning"}>
+                <Alert severity={data.cliffOrDrop || data.motionFault || battery?.level === "blocked" ? "error" : "warning"}>
                     {warnings.join(" · ")}
                 </Alert>
             )}
@@ -129,6 +134,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     {data.scans} scans · {data.frontRangeM === null ? "No front range" :
                         `Nearest front return ${data.frontRangeM.toFixed(2)} m`}
                 </Typography>
+                {battery && <Typography variant="body2">
+                    Battery · {battery.volts.toFixed(1)} V · Charge estimated from voltage
+                </Typography>}
                 {prefs && <>
                     <Typography variant="body2">
                         Settings · {{memory: "This session", saved: "Saved locally", pending: "Saving", error: "Save failed"}[prefs.storage]}

@@ -350,6 +350,7 @@ class RuntimeController extends EventEmitter {
             throw failure('ERR_RUNTIME_NATIVE_WRITES_DISABLED', 'Native data writes are disabled');
         }
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
+        if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) this.#checkBattery(false);
         if (operation === 'openRobotFloor') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             return this.#read(s, message, operation, 12000);
@@ -474,6 +475,16 @@ class RuntimeController extends EventEmitter {
         return s.closed.promise;
     }
 
+    #checkBattery(returning) {
+        const level = this.openRobotSnapshot()?.battery?.level;
+        if (level === 'blocked') {
+            throw failure('ERR_RUNTIME_BATTERY', 'Battery voltage outside operating range or recovering. Motion is blocked.');
+        }
+        if (!returning && (level === 'reserve' || level === 'low')) {
+            throw failure('ERR_RUNTIME_BATTERY', 'Low battery. Recharge before starting another task.');
+        }
+    }
+
     async command(action) {
         if (typeof action !== 'string' || !Object.hasOwn(CONTROL, action)) {
             throw failure('ERR_RUNTIME_ACTION', 'Unsupported RobotApp action');
@@ -515,6 +526,7 @@ class RuntimeController extends EventEmitter {
         if (action !== 'home' && ([7, 9, 45, 46].includes(mode))) {
             message = {cmd: 'set_mode', type: [7, 9].includes(mode) ? 6 : 7, value: message.value};
         }
+        if (action !== 'pause' && action !== 'stop') this.#checkBattery(message === CONTROL.home);
         await this.#write(s, message);
         this.#assertActive(s);
         const receipt = Object.freeze({ status: 'sent-unconfirmed', action });
