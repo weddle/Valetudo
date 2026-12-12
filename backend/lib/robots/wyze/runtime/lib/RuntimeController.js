@@ -605,6 +605,9 @@ class RuntimeController extends EventEmitter {
         if (status?.localizing) {
             throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Verify the active map before starting a task.');
         }
+        if (this.#nativeRuntime && status?.wheelAckPending) {
+            throw failure('ERR_RUNTIME_HAZARD', 'Wait for the wheel controller to acknowledge the stop.');
+        }
         const level = status?.battery?.level;
         if (level === 'blocked') {
             throw failure('ERR_RUNTIME_BATTERY', 'Battery voltage outside operating range or recovering. Motion is blocked.');

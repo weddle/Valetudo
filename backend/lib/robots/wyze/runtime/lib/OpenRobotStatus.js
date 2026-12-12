@@ -212,6 +212,8 @@ function decode(payload) {
         ...(timer ? {timer: timer} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
+        ...(native && r.telemetryFresh && typeof r.wheelAckPending === "boolean" ?
+            {wheelAckPending: r.wheelAckPending} : {}),
         ...(routeFault ? {routeFault: r.routeFault} : {}),
         ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
         ...(settings ? {settings: settings} : {}),

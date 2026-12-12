@@ -46,6 +46,7 @@ type Report = null | {stale: true} | {
     dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
     dustbinInstalled?: boolean;
     wheelFault?: keyof typeof wheelWarnings;
+    wheelAckPending?: boolean;
     routeFault?: keyof typeof routeWarnings;
     currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
@@ -126,6 +127,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
         data.wheelFault && wheelWarnings[data.wheelFault],
+        data.wheelAckPending && "Waiting for wheel controller acknowledgement",
         data.routeFault && routeWarnings[data.routeFault],
         data.recoveryRequired && "Motion blocked · Reload a saved floor or start a blank map",
         !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
