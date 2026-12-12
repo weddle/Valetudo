@@ -247,7 +247,16 @@ function runtimeTiming(value) {
         return null;
     }
     const result = {replaced: value.replaced};
-    for (const name of ["scanLock", "controlWait", "controlInterval"]) {
+    const names = ["scanLock", "controlWait", "controlInterval"];
+    if (value.matchTime !== undefined || value.scanAge !== undefined || value.matchExpired !== undefined) {
+        if (!counter(value.matchExpired) || value.matchExpired > (value.matchTime?.n ?? 0) ||
+            value.matchTime?.n !== value.scanAge?.n) {
+            return null;
+        }
+        names.push("matchTime", "scanAge");
+        result.matchExpired = value.matchExpired;
+    }
+    for (const name of names) {
         const metric = value[name];
         if (metric === null) {
             result[name] = null;

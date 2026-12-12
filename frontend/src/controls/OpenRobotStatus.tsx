@@ -49,10 +49,13 @@ const dockStages = {
 type DurationMetric = {n: number; p95Us: number; maxUs: number} | null;
 const timingLabels = {
     scanLock: "Map update lock",
+    matchTime: "Scan matching",
+    scanAge: "Scan age at match",
     controlWait: "Control lock wait",
     controlInterval: "Control interval"
 };
-type Timing = Record<keyof typeof timingLabels, DurationMetric> & {replaced: number};
+type Timing = Partial<Record<keyof typeof timingLabels, DurationMetric>> &
+    {replaced: number; matchExpired?: number};
 
 const NavigationTiming = ({timing}: {timing: Timing}) => (
     <Box component="details" sx={{my: 1}}>
@@ -65,6 +68,9 @@ const NavigationTiming = ({timing}: {timing: Timing}) => (
             <tbody>
                 {(Object.keys(timingLabels) as (keyof typeof timingLabels)[]).map(key => {
                     const metric = timing[key];
+                    if (metric === undefined) {
+                        return null;
+                    }
                     return <tr key={key}>
                         <th scope="row">{timingLabels[key]}</th>
                         <td>{metric ? (metric.p95Us / 1000).toFixed(2) : "—"}</td>
@@ -76,6 +82,7 @@ const NavigationTiming = ({timing}: {timing: Timing}) => (
         <Typography variant="caption">
             95th percentile of up to 128 recent samples. Peaks since startup.
             {" "}Control times are measured during active jobs. Queued scans replaced · {timing.replaced}
+            {timing.matchExpired !== undefined && <> · Late matches discarded · {timing.matchExpired}</>}
         </Typography>
     </Box>
 );

@@ -76,6 +76,11 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     const timing = {replaced: 1, scanLock: metric, controlWait: null, controlInterval: null};
     const live = {backend: "simulated", timing: timing};
     assert.deepEqual(decode(live).timing, timing);
+    const measured = {...timing, matchTime: metric, scanAge: metric, matchExpired: 0};
+    assert.deepEqual(decode({...live, timing: measured}).timing, measured);
+    for (const bad of [{matchTime: null}, {scanAge: undefined}, {matchExpired: -1}, {matchExpired: 11}]) {
+        assert.equal(decode({...live, timing: {...measured, ...bad}}).timing, undefined);
+    }
     assert.equal(decode({...live, backend: "compatibility"}).timing, undefined);
     assert.equal(decode({...live, timing: {...timing, replaced: -1}}).timing, undefined);
     for (const bad of [{n: 0}, {n: 1.2}, {p95Us: -1}, {p95Us: 4301}, {maxUs: 0x100000000}]) {
@@ -842,7 +847,9 @@ test("a blocked bumper escape reports rear clearance and remains paused after re
     assert.equal(chassis().motionCount, halted.motionCount);
     assert.equal(status().routeFault, "rearBlocked");
     const timing = status().timing;
-    for (const metric of [timing.scanLock, timing.controlWait, timing.controlInterval]) {
+    assert.equal(timing.matchTime.n, timing.scanAge.n);
+    assert.ok(timing.matchExpired <= timing.matchTime.n);
+    for (const metric of [timing.scanLock, timing.matchTime, timing.scanAge, timing.controlWait, timing.controlInterval]) {
         assert.ok(metric.n > 0 && metric.p95Us <= metric.maxUs);
     }
     await basic.stop();
