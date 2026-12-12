@@ -250,6 +250,7 @@ function prepareMapOperation(operation, params={}, state={}, requestId=randomUUI
 
 // Interface for a controller-owned, typed API extension. Passive snapshots are
 // not converted to native upstream capabilities with stronger guarantees.
+/** @param {{submit?: Function, readSnapshot?: Function}} options */
 function createMapManagement({submit,readSnapshot}={}) {
     wire.need(typeof submit==="function" && typeof readSnapshot==="function","Expected typed submit and snapshot access");
     return Object.freeze({

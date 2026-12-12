@@ -57,6 +57,11 @@ function decodePreferenceFrame(frame) {
     return null;
 }
 
+/**
+ * @param {{session: number}} previous
+ * @param {object} frame
+ * @param {{session?: number, receivedAt?: number, sequence?: number}} receipt
+ */
 function reducePreference(previous, frame, {session, receivedAt, sequence} = {}) {
     if (!time(session) || !time(receivedAt) || !time(sequence)) throw new TypeError('Invalid preference receipt metadata');
     if (previous?.session > session) return previous; // Late report from a retired local epoch.
@@ -81,6 +86,16 @@ function sameGeometry(a, b) {
     return !!a && !!b && a.session === b.session && a.mapId === b.mapId && a.generation === b.generation;
 }
 
+/**
+ * @typedef {{session: number, mapId: number, generation: number}} GeometryKey
+ * @typedef {{session: number, receivedAt: number, sourceFreshness: string, fields: Record<string, {status: string, value: number}>}} MotionStatus
+ * @param {object} context
+ * @param {{status: MotionStatus, session: number, map: GeometryKey & {receivedAt: number}}} [context.snapshot]
+ * @param {GeometryKey & {receivedAt: number, provenance: string}} [context.geometry]
+ * @param {GeometryKey} [context.selectedGeometry]
+ * @param {number} [context.now]
+ * @param {number} [context.maxAgeMs]
+ */
 function admitGeometry({snapshot, geometry, selectedGeometry, now, maxAgeMs} = {}) {
     const key = geometryKey(geometry);
     const status = snapshot?.status;
@@ -119,6 +134,7 @@ function boundedList(items, limit, kind) {
     }
 }
 
+/** @param {{segmentIds?: string[], iterations?: number, customOrder?: boolean}} selection */
 function buildRoomStart({segmentIds, ...options} = {}, context) {
     iterations(options);
     boundedList(segmentIds, ROOM_LIMIT, 'room');
@@ -164,6 +180,7 @@ function rectangle(corners, bounds, convert) {
 
 // Polygon order is normalized in the *native* frame, after the parent-supplied
 // projection. No identity transform or assumed metres/centimetres conversion.
+/** @param {{zones?: {points: Record<string, {x: number, y: number}>}[], iterations?: number, customOrder?: boolean}} selection */
 function buildZoneStart({zones, ...options} = {}, context) {
     iterations(options);
     boundedList(zones, ZONE_LIMIT, 'zone');

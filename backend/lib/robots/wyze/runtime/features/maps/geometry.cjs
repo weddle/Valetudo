@@ -3,6 +3,10 @@ const {need,numberPoint,equalPoint}=require("./wire.cjs");
 const {savedGrid}=require("./saved-grid-projection.cjs");
 
 // This inverts the adapter's declared projection, not a guessed stock screen transform.
+/**
+ * @param {object} map
+ * @param {{flipY?: boolean}} options
+ */
 function createMapTransform(map,{flipY}={}) {
     const grid=savedGrid(map);
     need(typeof flipY==="boolean" && grid && grid.width*grid.height<=1_000_000,"Unusable map projection");
@@ -33,6 +37,7 @@ function createMapTransform(map,{flipY}={}) {
 function rectanglePoints(points) {
     need(Array.isArray(points) && points.length===4,"Expected four rectangle corners");
     const p=Array.from(points,numberPoint);
+    /** @param {{x: number, y: number}[]} points */
     function isPerimeter([a,b,c,d]) {
         const horizontal=a.y===b.y && b.x===c.x && c.y===d.y && d.x===a.x;
         const vertical=a.x===b.x && b.y===c.y && c.x===d.x && d.y===a.y;

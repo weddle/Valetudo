@@ -5,6 +5,7 @@ const timestamp = v => Number.isSafeInteger(v) && v >= 0;
 
 // Intent tracker, not a transport or robot state machine. The controller owns
 // the single shared lock and rejects another start while this intent is pending.
+/** @param {{kind?: "room"|"zone", geometry?: import("./index").GeometryKey, submittedAt?: number, timeoutMs?: number}} options */
 function beginMotion({kind, geometry, submittedAt, timeoutMs} = {}) {
     if (kind !== 'room' && kind !== 'zone' || !timestamp(submittedAt) ||
         !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || !timestamp(submittedAt + timeoutMs)) {
@@ -14,6 +15,14 @@ function beginMotion({kind, geometry, submittedAt, timeoutMs} = {}) {
         deadline: submittedAt + timeoutMs, outcome: 'pending', evidence: 'none'});
 }
 
+/**
+ * @param {ReturnType<typeof beginMotion> & {writtenAt?: number}} intent
+ * @param {object} event
+ * @param {string} [event.kind]
+ * @param {number} [event.now]
+ * @param {import("./index").GeometryKey} [event.geometry]
+ * @param {import("./index").MotionStatus} [event.status]
+ */
 function reduceMotion(intent, {kind, now, geometry, status} = {}) {
     if (!intent || intent.outcome !== 'pending') return intent;
     if (!timestamp(now) || now < intent.submittedAt) throw new TypeError('Invalid cleaning event time');

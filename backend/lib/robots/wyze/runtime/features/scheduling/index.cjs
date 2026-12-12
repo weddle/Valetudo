@@ -91,7 +91,9 @@ class ScheduleAdmission {
     }
 
     /** Call only after verifying absence of enabled entries in active native memory,
-     * no pending native work, and exclusive appointment-writer custody for leaseMs. */
+     * no pending native work, and exclusive appointment-writer custody for leaseMs.
+     * @param {{session?: string, leaseMs?: number, activeNativeAppointments?: number, pendingNativeWork?: boolean, writersExcluded?: boolean}} proof
+     */
     beginExclusiveCustody({session, leaseMs, activeNativeAppointments, pendingNativeWork, writersExcluded} = {}) {
         const now = this.#time();
         if (now === undefined || !this.#session || session !== this.#session || this.#conflict) return false;
@@ -127,7 +129,9 @@ class ScheduleAdmission {
 
     /** Return services/scheduler.cjs proof only inside the current unambiguous due window.
      * readiness.observedAt and utc.observedAt use this same monotonic source.
-     * UTC providers establish their own trust; uncertaintyMs covers error through use. */
+     * UTC providers establish their own trust; uncertaintyMs covers error through use.
+     * @param {{readiness?: {session: string, ready: boolean, observedAt: number}, utc?: {now: number, uncertaintyMs: number, observedAt: number}}} proof
+     */
     getAdmission({readiness, utc} = {}) {
         const now = this.#time();
         if (now === undefined || now >= this.#custodyUntil || !this.#session || this.#conflict ||

@@ -166,12 +166,12 @@ function createRoomEditReplay(review, edit, requestId) {
         rename ? wire.renameRoom(mapId, edit.roomId, edit.name, requestId) :
             wire.mergeRooms(mapId, edit.a, edit.b, requestId);
     const before = specimen(review, mapId);
-    const targets = new Set(split || rename ? [edit.roomId] : command.roomsId);
+    const targets = new Set("roomsId" in command ? command.roomsId : [edit.roomId]);
     if (rename) wire.need(before.map.rooms.some(room => room.id === edit.roomId &&
         typeof room.name === "string" && room.name !== edit.name), "Missing or unchanged reviewed room name");
     const {rooms} = labels(before);
     wire.need([...targets].every(id => rooms.has(id)), "Target room missing in reviewed map");
-    if (split) {
+    if ("startX" in command) {
         // Replay preserves the target cell union and requires two nonempty
         // result segments. A one-cell room cannot satisfy that contract.
         const segment = before.display.layers.find(layer => layer.type === "segment" &&

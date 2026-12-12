@@ -3,7 +3,7 @@
         "allowJs": true,
         "checkJs": true,
         "module": "commonJS",
-        "target": "es6",
+        "target": "es2020",
         "lib": ["es2022"],
         "moduleResolution": "node",
         "sourceMap": true,

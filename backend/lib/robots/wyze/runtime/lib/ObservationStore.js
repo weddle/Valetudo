@@ -4,7 +4,7 @@ const {decodeUtf8} = require("./StrictUtf8");
 const {MAX_POSITION_BYTES, parsePositionReport} = require("../features/maps/current-position.cjs");
 const {stockMapReport, stockRoomCollector} = require("../features/maps/stock-map-stream.cjs");
 
-const {inflateSync} = require("node:zlib");
+const {inflateMap} = require("./InflateMap");
 const {project} = require("../wyze-map-replay.cjs");
 const {isSavedPreview, MAX_SAVED_PREVIEW_CELLS, MAX_MAP_DIMENSION,
     MAX_COMPRESSED_MAP_BYTES, MAX_INFLATED_MAP_BYTES} = require("../features/maps/saved-preview-profile.cjs");
@@ -34,7 +34,7 @@ const inRange = (value, min, max) => Number.isInteger(value) && value >= min && 
 const word = value => inRange(value, 0, 0xffffffff);
 const isTime = time => Number.isSafeInteger(time) && time >= 0;
 const isBytes = payload => payload instanceof Uint8Array;
-const numericField = (report, name, valid, known = () => true) => {
+const numericField = (report, name, valid, known = _value => true) => {
     if (!Object.hasOwn(report, name)) return missing;
     const value = report[name];
     return !valid(value) ? invalid : known(value) ? ok(value) : unknown(value);
@@ -94,6 +94,17 @@ const ROBOT_WIRES = Object.freeze({3: 5, 4: 5, 5: 5});
 // too. Unused length-delimited blobs are never traversed.
 // The optional path has an independent bounded budget and cannot invalidate
 // the raster merely because its singular field is duplicated or mistyped.
+/**
+ * @param {Buffer} bytes
+ * @param {Record<number, number>} wires
+ * @param {{remaining: number}} budget
+ * @param {object} options
+ * @param {number[]} [options.optionalFields]
+ * @param {number} [options.repeatedField]
+ * @param {(raw: Buffer) => void} [options.readRepeated]
+ * @param {{field: number, read: (raw: Buffer) => void}} [options.optionalRepeated]
+ * @param {(raw: Buffer) => void} [options.wallReader]
+ */
 function scanMapFields(bytes, wires, budget, {optionalFields = [], repeatedField, readRepeated, optionalRepeated, wallReader} = {}) {
     const result = [];
     let offset = 0;
@@ -180,9 +191,7 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
     // Report only fixed stage codes, never exception text or native values.
     if (attempt) attempt.failureStage = "inflate";
     // Inflate exactly once and reject trailing bytes/concatenated zlib members.
-    const {buffer, engine} = inflateSync(payload, {info: true, maxOutputLength: MAX_INFLATED_MAP_BYTES});
-    if (attempt) attempt.failureStage = "inflate-trailing";
-    if (engine.bytesWritten !== payload.length) throw new Error("Trailing map bytes");
+    const buffer = inflateMap(payload, MAX_INFLATED_MAP_BYTES, attempt);
     shareInflated?.(buffer);
     const budget = {remaining: MAX_MAP_FIELDS};
     const stockRooms = stockTracking && selector !== 17 ? stockRoomCollector(scanMapFields) : null;
@@ -192,25 +201,26 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
     const top = scanMapFields(buffer, stock ? STOCK_MAP_WIRES : MAP_WIRES, budget, selector !== 17 ?
         {optionalFields: stock ? [6, 7, 8, 13] : [6], wallReader: walls.read, optionalRepeated: stockRooms ? {field: 12, read: stockRooms.read} : undefined} : undefined);
     if (attempt) attempt.failureStage = "header";
-    if (!top[3]) throw new Error("Missing map header");
+    if (!Buffer.isBuffer(top[3])) throw new Error("Missing map header");
     const header = scanMapFields(top[3], HEADER_WIRES, budget);
     const [, id, width, height, minX, minY, maxX, maxY, resolution] = header;
+    if (typeof width !== "number" || typeof height !== "number") throw new Error("Missing map dimensions");
     const cellCount = width * height;
     const savedPreview = isSavedPreview(selector, top[1]);
     const maxCells = savedPreview || (stockTracking && [3, 4, 13].includes(selector)) ?
         MAX_SAVED_PREVIEW_CELLS : MAX_MAP_CELLS;
-    if (id === undefined || !inRange(width, 1, MAX_MAP_DIMENSION) || !inRange(height, 1, MAX_MAP_DIMENSION) ||
+    if (typeof id !== "number" || !inRange(width, 1, MAX_MAP_DIMENSION) || !inRange(height, 1, MAX_MAP_DIMENSION) ||
         cellCount > maxCells || ![minX, minY, maxX, maxY, resolution].every(Number.isFinite) ||
         resolution <= 0 || maxX < minX || maxY < minY || (savedPreview && (maxX === minX || maxY === minY))) {
         throw new Error("Invalid map header or cell budget exceeded");
     }
     if (attempt) attempt.failureStage = "raster";
-    if (!top[4]) throw new Error("Missing map raster");
+    if (!Buffer.isBuffer(top[4])) throw new Error("Missing map raster");
     const pixels = scanMapFields(top[4], RASTER_WIRES, budget)[1];
-    if (!pixels || pixels.length !== cellCount) throw new Error("Invalid raster size");
+    if (!Buffer.isBuffer(pixels) || pixels.length !== cellCount) throw new Error("Invalid raster size");
     let robot;
     // Optional stock pose metadata must not hide a usable native raster.
-    if (top[8]) {
+    if (Buffer.isBuffer(top[8])) {
         if (attempt) attempt.failureStage = "pose";
         try {
             const pose = scanMapFields(top[8], ROBOT_WIRES, stock ? {remaining: 12} : budget);
@@ -223,7 +233,7 @@ function decodeMap(payload, selector, attempt, stockTracking, shareInflated) {
     }
     // Optional dock telemetry cannot invalidate a usable raster.
     let dock;
-    if (top[7]) {
+    if (Buffer.isBuffer(top[7])) {
         try {
             const fields = scanMapFields(top[7], {1: 5, 2: 5}, {remaining: 12});
             if (Number.isFinite(fields[1]) && Number.isFinite(fields[2])) dock = [fields[1], fields[2]];
@@ -293,6 +303,14 @@ class ObservationStore {
     #captureSequence = 0;
     #lastCaptureAttempt = null;
 
+    /**
+     * @param {object} options
+     * @param {{flipY: boolean, floor: Set<number>, wall: Set<number>}} [options.mapProjection]
+     * @param {boolean} [options.mapsEnabled]
+     * @param {boolean} [options.mapCapture]
+     * @param {boolean} [options.stockTracking]
+     * @param {() => number} [options.now]
+     */
     constructor({mapProjection, mapsEnabled = true, mapCapture = false, stockTracking = false, now = Date.now} = {}) {
         if (typeof now !== "function") throw new TypeError("now must be a function");
         if (typeof mapsEnabled !== "boolean") throw new TypeError("mapsEnabled must be a boolean");

@@ -38,6 +38,16 @@ function bounded(value, min, max) {
 
 // The caller attests the board's coexistence and immutable mount, and must
 // obtain a synchronous owner lease on every playback. This is not an API option.
+/**
+ * @param {object} options
+ * @param {{board: string, coexistenceVerified: boolean, immutableRoot: boolean, acquire: Function}} [options.admission]
+ * @param {typeof nodeSpawn} [options.spawn]
+ * @param {typeof identify} [options.identifyFile]
+ * @param {() => number} [options.now]
+ * @param {number} [options.lifetimeMs]
+ * @param {number} [options.cooldownMs]
+ * @param {number} [options.reapMs]
+ */
 function createFixedCueOwner({admission, spawn = nodeSpawn, identifyFile = identify,
     now = () => performance.now(), lifetimeMs = 5000, cooldownMs = 3000, reapMs = 1000} = {}) {
     const acquire = admission && typeof admission.board === 'string' && admission.board.trim() &&
@@ -142,6 +152,13 @@ function createFixedCueOwner({admission, spawn = nodeSpawn, identifyFile = ident
     return owner;
 }
 
+/**
+ * @param {object} options
+ * @param {ReturnType<typeof createFixedCueOwner>} [options.owner]
+ * @param {import("../../../../../core/ValetudoRobot")} [options.robot]
+ * @param {typeof import("../../../../../core/capabilities/LocateCapability")} [options.LocateCapability]
+ * @param {typeof import("../../../../../core/capabilities/SpeakerTestCapability")} [options.SpeakerTestCapability]
+ */
 function createAudioCapabilities({owner, robot, LocateCapability, SpeakerTestCapability} = {}) {
     if (!issuedOwners.has(owner) || !owner.available) return [];
     if (typeof LocateCapability !== 'function' || typeof SpeakerTestCapability !== 'function') {

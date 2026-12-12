@@ -10,8 +10,22 @@ const time = minuteOfDay => ({hour: Math.floor(minuteOfDay / 60), minute: minute
 const metadata = ({session, grade, receivedAt, sourceFreshness}) => ({session, grade, receivedAt, sourceFreshness});
 
 // Dependency injection keeps the offline codecs independent of the pinned Valetudo stage.
+/**
+ * @param {object} options
+ * @param {import("../../../../../core/ValetudoRobot")} [options.robot]
+ * @param {Function} [options.submit]
+ * @param {Function} [options.readSnapshot]
+ * @param {object} [options.upstream]
+ * @param {typeof import("../../../../../core/capabilities/CurrentStatisticsCapability")} options.upstream.CurrentStatisticsCapability
+ * @param {typeof import("../../../../../core/capabilities/DoNotDisturbCapability")} options.upstream.DoNotDisturbCapability
+ * @param {typeof import("../../../../../entities/core/ValetudoDNDConfiguration")} options.upstream.ValetudoDNDConfiguration
+ * @param {typeof import("../../../../../entities/core/ValetudoDataPoint")} options.upstream.ValetudoDataPoint
+ * @param {() => boolean} [options.localQuietHours]
+ * @param {boolean} [options.quietHours]
+ * @param {boolean} [options.allowNativeWrites]
+ */
 function createMaintenanceCapabilities({robot, submit, readSnapshot, upstream,
-    localQuietHours = () => Boolean(false), quietHours = false, allowNativeWrites = false} = {}) {
+    localQuietHours = () => false, quietHours = false, allowNativeWrites = false} = {}) {
     if (typeof submit !== 'function' || typeof readSnapshot !== 'function' ||
         typeof upstream?.CurrentStatisticsCapability !== 'function' || typeof upstream?.ValetudoDataPoint !== 'function') {
         throw new TypeError('Expected typed maintenance callbacks and pinned statistics classes');
@@ -29,6 +43,7 @@ function createMaintenanceCapabilities({robot, submit, readSnapshot, upstream,
             }));
         }
     }
+    /** @type {import("../../../../../core/capabilities/Capability")<import("../../../../../core/ValetudoRobot")>[]} */
     const result = [new Current({robot})];
     if (quietHours === true && allowNativeWrites === true) {
         const {DoNotDisturbCapability, ValetudoDNDConfiguration} = upstream;
@@ -52,6 +67,7 @@ function createMaintenanceCapabilities({robot, submit, readSnapshot, upstream,
                     start: time(o.value.startMinute), end: time(o.value.endMinute),
                     metaData: {wyzeObservation: {...metadata(o), scope: 'sound-only'}}});
             }
+            /** @param {Partial<import("../../../../../entities/core/ValetudoDNDConfiguration")>} config */
             async setDndConfiguration({enabled, start, end} = {}) {
                 const params = {enabled, start, end};
                 buildMaintenanceCommand('writeQuietHours', params, localQuietHours());

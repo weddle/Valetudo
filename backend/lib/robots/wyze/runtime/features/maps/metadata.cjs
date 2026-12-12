@@ -1,7 +1,7 @@
 "use strict";
 
 const {decodeUtf8} = require("../../lib/StrictUtf8");
-const {inflateSync} = require("node:zlib");
+const {inflateMap} = require("../../lib/InflateMap");
 const {createHash} = require("node:crypto");
 const {need, MAX_WALLS} = require("./wire.cjs");
 const {projectSavedCurrent} = require("./saved-current-display.cjs");
@@ -14,9 +14,7 @@ function decodeMap(payload, selector, projectSavedMapId, inflated, replay = fals
         payload.length <= (previewChannel ? MAX_COMPRESSED_MAP_BYTES : 5 * 1024 * 1024), "Map input budget");
     let buffer=inflated;
     if (buffer === undefined) {
-        const result=inflateSync(payload,{maxOutputLength:previewChannel ? MAX_INFLATED_MAP_BYTES : 4*1024*1024,info:true});
-        need(result.engine.bytesWritten === payload.length,"Trailing map bytes");
-        buffer=result.buffer;
+        buffer = inflateMap(payload, previewChannel ? MAX_INFLATED_MAP_BYTES : 4*1024*1024);
     }
     need(Buffer.isBuffer(buffer),"Invalid inflated map");
     let budget = 100_000;
@@ -161,6 +159,7 @@ function decodeMapMetadata(payload, selector) { return decodeMap(payload, select
 
 // Selector 17 is an R latch label. Type 3 + 17 permits passive, explicitly
 // uncorrelated saved preview; selector 3/4/13 doesn't authorize a live edit.
+/** @param {{selector?: number, payload?: Buffer}} frame */
 function classifyMapFrame({selector,payload} = {}, projectSavedMapId, inflated) {
     if (![3,4,13,17].includes(selector)) return {kind:"ignored"};
     try {
@@ -171,6 +170,7 @@ function classifyMapFrame({selector,payload} = {}, projectSavedMapId, inflated) 
 }
 
 // Disposable room replay needs to compare unrendered cell classes as well as displayed rooms.
+/** @param {{selector?: number, payload?: Buffer}} frame */
 function decodeSavedReplayFrame({selector,payload} = {}, mapId) {
     need(selector === 17, "Wrong saved preview profile or map in replay");
     let decoded;

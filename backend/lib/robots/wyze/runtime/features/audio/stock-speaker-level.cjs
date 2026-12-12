@@ -58,6 +58,7 @@ function createStockSpeakerLevelReader({spawn = nodeSpawn, timeoutMs = 750} = {}
             let done = false;
             let bytes = 0;
             let hasStderr = false;
+            /** @type {UnknownReason} */
             let spawnFailure;
             const chunks = [];
             const timer = setTimeout(() => abort('timeout'), Math.max(1, Math.ceil(deadline - performance.now())));
@@ -90,8 +91,9 @@ function createStockSpeakerLevelReader({spawn = nodeSpawn, timeoutMs = 750} = {}
             child.stderr.on('data', collect(true));
             child.stdout.on('error', () => abort('read-failed'));
             child.stderr.on('error', () => abort('read-failed'));
-            child.on('error', err => {
-                spawnFailure = ['ENOENT', 'EACCES', 'ENOEXEC'].includes(err?.code) ? 'unavailable' : 'read-failed';
+            child.on('error', (/** @type {NodeJS.ErrnoException} */ err) => {
+                const code = err?.code;
+                spawnFailure = typeof code === 'string' && ['ENOENT', 'EACCES', 'ENOEXEC'].includes(code) ? 'unavailable' : 'read-failed';
                 // Spawn failures have no PID; wait for their close (or timeout)
                 // to end the slot. An error on a running child is not closure.
                 if (child.pid !== undefined) abort(spawnFailure);

@@ -67,7 +67,7 @@ class NativeScheduleBridge {
     #submit;
     #getActiveMap;
     #policy;
-    constructor({submit, getActiveMap = () => undefined, allowNativeBookingEdits = false, allowNativeBookingReconciliation = false}) {
+    constructor({submit, getActiveMap = _session => undefined, allowNativeBookingEdits = false, allowNativeBookingReconciliation = false}) {
         if (typeof submit !== "function" || typeof getActiveMap !== "function") throw new TypeError("Native command lane required");
         this.#submit = submit;
         this.#getActiveMap = getActiveMap;
@@ -96,6 +96,15 @@ class NativeScheduleBridge {
     snapshot() {
         return Object.freeze({session: this.#session, revision: this.#revision, report: this.#report});
     }
+    /**
+     * @param {object} options
+     * @param {string} [options.session]
+     * @param {number} [options.revision]
+     * @param {keyof typeof kinds} [options.operation]
+     * @param {{orderId: number}} [options.request]
+     * @param {boolean} [options.expectPresent]
+     * @param {boolean} [options.confirmed]
+     */
     async execute({session, revision, operation, request, expectPresent, confirmed} = {}) {
         if (!this.#session || session !== this.#session || this.#busy || confirmed !== true || !Object.hasOwn(kinds, operation)) {
             throw new Error("Native booking submission unavailable or not explicitly confirmed");

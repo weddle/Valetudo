@@ -66,6 +66,7 @@ function historyMetadata(payload) {
         wireTime: task[5], wireArea: task[4], cleanType: task[7], mapId: task[9]};
 }
 
+/** @param {{selector?: number, payload?: Buffer}} frame */
 function decodeMaintenanceReport({selector, payload} = {}) {
     try {
         if (selector === 5) {
@@ -110,6 +111,10 @@ function createMaintenanceReports() {
     return Object.freeze({
         resetSession,
         snapshot: () => snapshot,
+        /**
+         * @param {{selector: number, payload: Buffer}} frame
+         * @param {{session?: number, receivedAt?: number}} receipt
+         */
         ingestFrame(frame, {session, receivedAt} = {}) {
             if (session === null || session === undefined || session !== snapshot.session ||
                 !Number.isSafeInteger(receivedAt) || receivedAt < 0) return null;

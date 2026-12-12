@@ -110,6 +110,12 @@ function validateCompleteNamedPlan(plan) {
 // Preconditions are caller assertions from an independently collected *complete*
 // plan specimen, not a status report or a RobotMap. No verified stock getter for
 // such a specimen or writer producer exists on the adapter socket.
+/** @typedef {{expectedDigest?: string, mapId?: number, planId?: number}} PlanVersion */
+/** @typedef {{shape: "segment"|"rectangle", restrictionId: number, points: {x: number, y: number}[]}} RestrictionEdit */
+/**
+ * @param {Buffer} body
+ * @param {PlanVersion & {roomId?: number, expectedName?: string, name?: string}} change
+ */
 function patchRoomName(body,{expectedDigest,mapId,planId,roomId,expectedName,name}={}) {
     const tree=parse(body), plan=tree.result;
     need(expectedDigest===digest(body),"Plan changed since read");
@@ -142,6 +148,10 @@ function verifyRoomNameReplay(before, edit, readback) {
 // Offline only: rewrite the coordinates of an existing four-point rectangle.
 // The specimen's native type and traversal are preserved; this assigns no
 // meaning to that type and does not imply lossless firmware application.
+/**
+ * @param {Buffer} body
+ * @param {PlanVersion & {restrictionId?: number, points?: RestrictionEdit["points"]}} change
+ */
 function patchRestrictionPoints(body,{expectedDigest,mapId,planId,restrictionId,points}={},count,check) {
     const tree=parse(body), plan=tree.result;
     need(expectedDigest===digest(body),"Plan changed since read");
@@ -210,6 +220,10 @@ function verifyRestrictionReplay(patch,before,edit,readback) {
 }
 // A Valetudo restriction edit can affect more than one record. Replay those
 // edits against one reviewed plan without dispatch or partially publishing it.
+/**
+ * @param {Buffer} body
+ * @param {PlanVersion & {edits?: RestrictionEdit[]}} change
+ */
 function patchRestrictionBatch(body,{expectedDigest,mapId,planId,edits}={}) {
     const plan=decodePlan(body);
     need(plan.digest===expectedDigest,"Plan changed since read");
@@ -234,6 +248,10 @@ function verifyRestrictionBatchReplay(before,edit,readback) {
 // Offline removal from one exact named-plan specimen. Keep the collection
 // wrapper, including when the resulting list is empty. Opaque entries may
 // be retained but are not eligible for removal by this geometry operation.
+/**
+ * @param {Buffer} body
+ * @param {PlanVersion & {restrictionIds?: number[]}} change
+ */
 function patchRestrictionRemoval(body,{expectedDigest,mapId,planId,restrictionIds}={}) {
     const tree=parse(body), plan=tree.result;
     need(expectedDigest===digest(body),"Plan changed since read");
@@ -265,6 +283,10 @@ function verifyRestrictionRemovalReplay(before,edit,readback) {
 }
 // Coordinate edits and removals can share a single reviewed specimen. The
 // intermediate specimen stays local, and a record cannot be edited and removed.
+/**
+ * @param {Buffer} body
+ * @param {PlanVersion & {edits?: RestrictionEdit[], restrictionIds?: number[]}} change
+ */
 function patchRestrictionDelta(body,{expectedDigest,mapId,planId,edits=[],restrictionIds=[]}={}) {
     need(Array.isArray(edits) && Array.isArray(restrictionIds) && edits.length+restrictionIds.length>0 &&
         edits.length+restrictionIds.length<=20,"Invalid restriction delta count");

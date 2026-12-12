@@ -460,6 +460,12 @@ class WyzeValetudoRobot extends ValetudoRobot {
     getModelName() { return "WVCR200S"; }
     getProperties() { return this.#firmwareVersion === undefined ? {} : {firmwareVersion: this.#firmwareVersion}; }
 
+    /**
+     * @param {import("express").Application} app
+     * @param {object} options
+     * @param {(req: object) => boolean} [options.pendingHistoryAvailable]
+     * @param {(req: object) => boolean} [options.speakerDiagnosticAvailable]
+     */
     initModelSpecificWebserverRoutes(app, {pendingHistoryAvailable, speakerDiagnosticAvailable} = {}) {
         app.get("/api/v2/robot/wyze/open-robot", (_req, res) => {
             res.set("Cache-Control", "no-store").json(this.#controller.openRobotSnapshot?.() ?? null);
@@ -555,6 +561,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
         }
     }
 
+    /** @param {Partial<ReturnType<import("./runtime/lib/RuntimeController").RuntimeController["snapshot"]>>} observation */
     parseAndUpdateState({session, status, map, savedCurrentDisplay, nativeDisplay, reportedPose, reportedTrail} = {}) {
         const fields = status?.session === session && status?.grade === "cache" ? status.fields : undefined;
         const mode = fieldValue(fields?.mode);
@@ -593,15 +600,15 @@ class WyzeValetudoRobot extends ValetudoRobot {
         const dock = native && nativeDisplay.dock ? [{type: "charger_location", points: nativeDisplay.dock,
             metaData: {wyzeSource: "robot-reported", sourceFreshness: "unverified"}}] : native && !nativeDisplay.hasDockCoordinates && stockMapMatchesSaved(nativeDisplay, savedCurrentDisplay) ?
             savedCurrentDisplay.constructorOptions.entities : [];
+        const pose = saved || native ? reportedPose : undefined;
+        const trail = saved || native ? reportedTrail : undefined;
         const mapMetadata = incoming ? {...observationMeta(observedMap),
             ...(saved ? {grade: "saved-snapshot", provenance: "saved-current", correlation: observedMap.correlation,
                 sequence: observedMap.sequence, orientation: incoming.orientation, physicalOrientation: "unverified"} :
                 {grade: "passive", identity: observedMap.identity, coverage: native ? incoming.coverage : undefined}), mapId: observedMap.mapId,
-            selector: observedMap.selector} : undefined;
-        const pose = saved || native ? reportedPose : undefined;
-        if (pose) mapMetadata.position = "robot-reported";
-        const trail = saved || native ? reportedTrail : undefined;
-        if (trail) mapMetadata.path = "robot-reported";
+            selector: observedMap.selector,
+            ...(pose ? {position: "robot-reported"} : {}),
+            ...(trail ? {path: "robot-reported"} : {})} : undefined;
         const mapKey = incoming ? JSON.stringify([mapMetadata, pose, trail, dock, observedMap.restrictions]) : undefined;
         const mapChanged = this.#mapOptions !== incoming || this.#mapObservationKey !== mapKey;
         if (mapChanged) {
@@ -609,6 +616,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.#mapObservationKey = mapKey;
             if (incoming) {
                 // Never treat a map as live or assume that receipt proves generation time.
+                /** @type {ConstructorParameters<typeof PointMapEntity>[0]["metaData"] & {wyzeSource: string, sourceFreshness: string}} */
+                const reported = {wyzeSource: "robot-reported", sourceFreshness: "unverified"};
                 this.state.map = new ValetudoMap({size: {...incoming.size}, pixelSize: incoming.pixelSize,
                     layers: incoming.layers.map(layer => saved || native ?
                         // Pinned MapLayer only has a dense constructor. Supply its
@@ -621,9 +630,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
                         points: [...entity.points], metaData: {...entity.metaData}})),
                     ...this.#restrictionEntities(observedMap),
                     ...(pose ? [new PointMapEntity({type: "robot_position", points: [...pose],
-                        metaData: {wyzeSource: "robot-reported", sourceFreshness: "unverified"}})] : []),
+                        metaData: reported})] : []),
                     ...(trail ?? []).map(points => new PathMapEntity({type: "path", points: [...points],
-                        metaData: {wyzeSource: "robot-reported", sourceFreshness: "unverified"}}))],
+                        metaData: {...reported}}))],
                     metaData: {wyzeObservation: mapMetadata}});
             } else {
                 this.state.map = this.#unknownMap;

@@ -133,6 +133,17 @@ class RobotAppTransport extends EventEmitter {
     #bookingPolicy;
     #session = null;
 
+    /**
+     * @param {object} options
+     * @param {string} [options.socketPath]
+     * @param {number} [options.maxPayloadBytes]
+     * @param {number} [options.connectTimeoutMs]
+     * @param {number} [options.writeTimeoutMs]
+     * @param {boolean} [options.allowNativeWrites]
+     * @param {boolean} [options.readOnly]
+     * @param {boolean} [options.allowNativeBookingEdits]
+     * @param {boolean} [options.allowNativeBookingReconciliation]
+     */
     constructor({ socketPath, maxPayloadBytes = MAX_PAYLOAD_BYTES,
         connectTimeoutMs = 5000, writeTimeoutMs = 5000, allowNativeWrites = false, readOnly = false,
         allowNativeBookingEdits = false, allowNativeBookingReconciliation = false } = {}) {

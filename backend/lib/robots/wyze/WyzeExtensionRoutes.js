@@ -20,6 +20,7 @@ function isLoopback(req) {
 // Compose after authentication, same-origin admission and the bounded body parser.
 // Each route has a fixed typed operation; nothing translates a client name to cmd.
 function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, dock, nativeAppointments, positionSnapshot, pendingHistoryAvailable, speakerDiagnosticAvailable}) {
+    /** @type {Array<["put"|"post", string, string, ((body: object) => unknown)?]>} */
     const routes = [
         ["post", "/open-robot/floors", "openRobotFloor"],
         ["post", "/consumables/read", "readConsumables", noParams],

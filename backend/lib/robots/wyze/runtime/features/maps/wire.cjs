@@ -33,6 +33,7 @@ function numberPoint(p) {
 const equalPoint = (a,b) => a.x === b.x && a.y === b.y;
 
 // Readers identify specific report schemas, not the selector alone.
+/** @param {{selector?: number, payload?: Buffer}} frame */
 function decodeMapReport({selector,payload} = {}) {
     if (selector !== 1 && selector !== 2) return {kind:"ignored"};
     if (!Buffer.isBuffer(payload) || !payload.length || payload.length > MAX_REPORT) return {kind:"invalid"};

@@ -212,6 +212,21 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     matrix.writeFloatLE(0.025, 18);
     matrix.set([252, 253, 254, 0, 1, 2, 10, 60], 22);
     const map = [field(3, header), field(4, field(1, Buffer.alloc(4, 1))), field(12, Buffer.from([8, 10]))];
+    const {decodeFullMap} = require("../../../lib/robots/wyze/runtime/wyze-map-replay.cjs");
+    const {decodeMapMetadata} = require("../../../lib/robots/wyze/runtime/features/maps/metadata.cjs");
+    const {inflateMap} = require("../../../lib/robots/wyze/runtime/lib/InflateMap");
+    const packed = deflateSync(Buffer.concat(map));
+    assert.equal(decodeFullMap(packed).width, 2);
+    assert.equal(decodeMapMetadata(packed, 3).width, 2);
+    assert.throws(() => inflateMap(packed, 1), {code: "ERR_BUFFER_TOO_LARGE"});
+    const capture = new ObservationStore({mapCapture: true});
+    for (const suffix of [Buffer.from([1]), packed]) {
+        const payload = Buffer.concat([packed, suffix]);
+        assert.throws(() => decodeFullMap(payload), /Trailing map bytes/);
+        assert.throws(() => decodeMapMetadata(payload, 3), /Trailing map bytes/);
+        assert.equal(capture.ingestFrame({selector: 3, payload: payload}).kind, "invalid");
+        assert.equal(capture.mapCaptureSnapshot().lastAttempt.failureStage, "inflate-trailing");
+    }
     const ingest = (...matrices) => {
         const payload = deflateSync(Buffer.concat([...map, ...matrices.map(m => field(13, field(1, m)))]));
         store.ingestFrame({selector: 3, payload: payload});

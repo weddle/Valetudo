@@ -37,6 +37,7 @@ function failure(code, message) {
 
 function deferred() {
     let resolve;
+    /** @type {(reason: Error) => void} */
     let reject;
     const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
     return { promise, resolve, reject };
@@ -63,6 +64,18 @@ class RuntimeController extends EventEmitter {
     #bookings;
     #bookingPolicy;
 
+    /**
+     * @param {object} options
+     * @param {import("./RobotAppTransport").RobotAppTransport} [options.transport]
+     * @param {import("./ObservationStore").ObservationStore} [options.store]
+     * @param {boolean} [options.enableControls]
+     * @param {boolean} [options.allowNativeWrites]
+     * @param {number} [options.heartbeatIntervalMs]
+     * @param {number} [options.readTimeoutMs]
+     * @param {boolean} [options.stockTracking]
+     * @param {boolean} [options.allowNativeBookingEdits]
+     * @param {boolean} [options.allowNativeBookingReconciliation]
+     */
     constructor({ transport, store, enableControls = false, allowNativeWrites = false,
         heartbeatIntervalMs = 60_000, readTimeoutMs = 3000, stockTracking = false,
         allowNativeBookingEdits = false, allowNativeBookingReconciliation = false } = {}) {
@@ -635,7 +648,7 @@ class RuntimeController extends EventEmitter {
         // inflation. The inflated slab exists only for this callback.
         let inflatedPreview = frame?.selector === 17 && this.#store.mapCaptureEnabled ? null : undefined;
         const result = this.#store.ingestFrame(frame, undefined, buffer => { inflatedPreview = buffer; });
-        if (result.kind === 'position' || result.reason === 'position-payload') {
+        if (result.kind === 'position' || ('reason' in result && result.reason === 'position-payload')) {
             if (this.#stockTracking && s.phase === 'connected' && result.kind === 'position') {
                 const report = this.positionSnapshot();
                 const {saved, native, report: mapReport} = this.#trackingDisplay(s);

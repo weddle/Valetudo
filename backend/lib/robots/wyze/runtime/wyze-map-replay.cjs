@@ -1,5 +1,5 @@
 "use strict";
-const {inflateSync} = require("node:zlib");
+const {inflateMap} = require("./lib/InflateMap");
 
 // Full RobotMap only. No socket, transport, or hardware control.
 function fields(bytes) {
@@ -51,7 +51,7 @@ function validateRaster(width, height, pixels) {
     }
 }
 function decodeFullMap(compressed) {
-    const message = fields(inflateSync(compressed, {maxOutputLength: 4 * 1024 * 1024}));
+    const message = fields(inflateMap(compressed, 4 * 1024 * 1024));
     const header = fields(get(message, 3, 2));
     const [id, width, height, minX, minY, maxX, maxY, resolution] = Array.from({length: 8}, (_, i) => number(header, i + 1, i < 3 ? 0 : 5));
     const pixels = get(fields(get(message, 4, 2)), 1, 2);
@@ -74,6 +74,10 @@ function decodeFullMap(compressed) {
 // Constructor options for pinned Valetudo MapLayer/PointMapEntity/ValetudoMap.
 // Synthetic convention: X increases with columns; callers choose whether to reverse Y.
 // Neither choice has been aligned against stock rendering.
+/**
+ * @param {object} map
+ * @param {{flipY?: boolean, floor?: Set<number>, wall?: Set<number>}} options
+ */
 function project(map, {flipY, floor, wall} = {}) {
     if (typeof flipY !== "boolean" || !(floor instanceof Set) || !(wall instanceof Set) || [...floor].some(v => wall.has(v))) throw Error("Specify non-overlapping palette and Y orientation");
     validateRaster(map.width, map.height, map.pixels);
