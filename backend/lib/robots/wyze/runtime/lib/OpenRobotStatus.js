@@ -45,6 +45,24 @@ function catalog(floors) {
     });
 }
 
+function mission(value) {
+    if (!["idle", "clean", "rooms", "zones", "explore", "return"].includes(value?.kind) ||
+        typeof value.paused !== "boolean" || (value.kind === "idle" && value.paused) ||
+        !["cleanedCm2", "toolSeconds", "waypointsDone", "waypointsTotal"].every(key =>
+            Number.isSafeInteger(value[key]) && value[key] >= 0 && value[key] <= 0xffffffff) ||
+        value.waypointsDone > value.waypointsTotal) {
+        return null;
+    }
+    return Object.freeze({
+        kind: value.kind,
+        paused: value.paused,
+        cleanedCm2: value.cleanedCm2,
+        toolSeconds: value.toolSeconds,
+        waypointsDone: value.waypointsDone,
+        waypointsTotal: value.waypointsTotal
+    });
+}
+
 function decode(payload) {
     if (!Buffer.isBuffer(payload) || payload.length > 4096) {
         return null;
@@ -70,8 +88,10 @@ function decode(payload) {
 
     const {main_brush, side_brush, filter} = r.usageMinutes;
     const floors = catalog(r.floors);
+    const job = mission(r.mission);
     return Object.freeze({
         version: 1,
+        ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),
         ...(floors && typeof r.idle === "boolean" && typeof r.localizing === "boolean" ?
             {floors: floors, idle: r.idle, localizing: r.localizing} : {}),

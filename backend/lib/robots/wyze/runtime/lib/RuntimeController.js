@@ -127,6 +127,16 @@ class RuntimeController extends EventEmitter {
 
     maintenanceSnapshot() {
         const snapshot = this.#maintenance.snapshot();
+        if (!this.#suppressCurrent && snapshot.current?.value.durationSeconds !== undefined) {
+            const mission = this.openRobotSnapshot()?.mission;
+            const kind = {1: 'clean', 7: 'zones', 25: 'rooms'}[snapshot.current.value.mode];
+            if (mission && !mission.paused && mission.kind === kind) {
+                const value = Object.freeze({...snapshot.current.value,
+                    durationSeconds: mission.toolSeconds, areaCm2: mission.cleanedCm2});
+                const current = Object.freeze({...snapshot.current, value, receivedAt: this.#session.openRobot.receivedAt});
+                return Object.freeze({...snapshot, current});
+            }
+        }
         if (!this.#suppressCurrent || !snapshot.current) return snapshot;
         if (this.#maskedMaintenance?.source !== snapshot) {
             this.#maskedMaintenance = {source: snapshot, value: Object.freeze({...snapshot, current: null})};
@@ -496,6 +506,12 @@ class RuntimeController extends EventEmitter {
             throw failure('ERR_RUNTIME_ACTION', 'End this paused mission before starting a new clean');
         }
         let message = CONTROL[action];
+        // The stock pause code is shared by cleaning and return. Only a fresh
+        // Open Robot report can distinguish a paused trip to the charger.
+        if (mode === 4 && (action === 'start' || action === 'resume')) {
+            const mission = this.openRobotSnapshot()?.mission;
+            if (mission?.paused && mission.kind === 'return') message = CONTROL.home;
+        }
         if (action !== 'home' && ([7, 9, 45, 46].includes(mode))) {
             message = {cmd: 'set_mode', type: [7, 9].includes(mode) ? 6 : 7, value: message.value};
         }
@@ -599,7 +615,7 @@ class RuntimeController extends EventEmitter {
                 waiter.observation.resolve(report.floors);
             }
             if (report || s.openRobot) {
-                s.openRobot = {report, until: performance.now() + OpenRobot.MAX_AGE_MS};
+                s.openRobot = {report, receivedAt: Date.now(), until: performance.now() + OpenRobot.MAX_AGE_MS};
             }
             return;
         }

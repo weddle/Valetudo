@@ -6,10 +6,23 @@ import {valetudoAPI} from "../api";
 import OpenRobotFloors, {FloorCatalog} from "./OpenRobotFloors";
 
 type Pose = [number, number, number];
+const missionNames = {
+    idle: "Idle", clean: "Whole-home cleaning", rooms: "Room cleaning", zones: "Zone cleaning",
+    explore: "Mapping", return: "Returning to dock"
+};
+
 type Report = null | {stale: true} | {
     stale: false;
     armed: boolean;
     backend?: "compatibility" | "simulated" | "serial";
+    mission?: {
+        kind: keyof typeof missionNames;
+        paused: boolean;
+        toolSeconds: number;
+        cleanedCm2: number;
+        waypointsDone: number;
+        waypointsTotal: number;
+    };
     telemetryFresh: boolean;
     frontFresh: boolean;
     frontRangeM: number | null;
@@ -46,13 +59,14 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         return <Alert severity="warning">Open Robot status unavailable</Alert>;
     }
 
+    const job = data.mission;
     const warnings = [
         data.localizing && "Verifying saved map · motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
         data.motionFault && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
-        !data.frontFresh && "Front scan unavailable"
+        !data.frontFresh && !data.idle && "Front scan unavailable"
     ].filter(Boolean);
 
     return (
@@ -62,6 +76,15 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     (data.armed ? "Simulation · Drive enabled" : "Simulation · Drive disabled") :
                     (data.armed ? "Motors armed" : "Motors disarmed")}
             </Typography>
+            {job && <Typography variant="body2">
+                {missionNames[job.kind]}{job.paused && " · Paused"}
+                {job.waypointsTotal > 0 && ["clean", "zones", "rooms"].includes(job.kind) &&
+                    ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
+            </Typography>}
+            {job && (job.toolSeconds > 0 || job.cleanedCm2 > 0) && <Typography variant="body2">
+                {job.kind === "idle" ? "Last run" : "This run"} · Estimated {(job.cleanedCm2 / 10000).toFixed(2)} m²
+                {" · "}{Math.floor(job.toolSeconds / 60)}m {job.toolSeconds % 60}s of brush use
+            </Typography>}
             {warnings.length > 0 && (
                 <Alert severity={data.cliffOrDrop || data.motionFault ? "error" : "warning"}>
                     {warnings.join(" · ")}

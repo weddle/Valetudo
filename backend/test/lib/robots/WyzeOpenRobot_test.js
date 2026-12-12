@@ -28,6 +28,12 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
+    const mission = {kind: "clean", paused: false, toolSeconds: 70, cleanedCm2: 12345,
+        waypointsDone: 3, waypointsTotal: 7};
+    assert.deepEqual(decode({idle: false, mission: {...mission, extra: 0}}).mission, mission);
+    for (const bad of [{kind: "bad"}, {paused: 1}, {cleanedCm2: -1}, {waypointsDone: 8}]) {
+        assert.equal(decode({idle: false, mission: {...mission, ...bad}}).mission, undefined);
+    }
     const report = decode({privateField: "ignore"});
     assert.deepEqual(report, status);
     const session = {phase: "connected", openRobot: {report: report, until: 100}};
@@ -269,18 +275,33 @@ test("Valetudo drives the isolated pair through cleaning, pause, return and expl
     await basic.start();
     await mode(1);
     await until(() => status()?.frontFresh && status()?.odom[0] > 0.02, "no simulated wheel travel");
+    await until(() => status()?.mission?.toolSeconds > 0 && status().mission.cleanedCm2 > 0, "missing tool estimates");
+    const progress = status().mission;
+    const stats = await robot.capabilities.CurrentStatisticsCapability.getStatistics();
+    assert.equal(stats.find(d => d.type === "time").value, progress.toolSeconds);
+    assert.equal(stats.find(d => d.type === "area").value, progress.cleanedCm2);
     await basic.pause();
     await mode(4);
+    await until(() => status()?.mission?.paused, "no pause confirmation");
+    assert.equal(status().mission.kind, "clean");
     await basic.start();
     await mode(1);
     await basic.stop();
     await mode(0);
     await basic.home();
     await mode(5);
+    await basic.pause();
+    await mode(4);
+    await until(() => status()?.mission?.kind === "return" && status().mission.paused, "missing paused return");
+    await basic.start();
+    await mode(5);
     await basic.stop();
     await mode(0);
     await robot.capabilities.MappingPassCapability.startMapping();
     await mode(45);
+    await until(() => status()?.mission?.kind === "explore", "no exploration confirmation");
+    assert.equal(status().mission.cleanedCm2, 0);
+    assert.equal(status().mission.toolSeconds, 0);
     await basic.pause();
     await mode(46);
     await basic.start();
