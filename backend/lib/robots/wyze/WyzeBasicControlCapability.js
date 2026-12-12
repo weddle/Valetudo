@@ -4,7 +4,7 @@ class WyzeBasicControlCapability extends BasicControlCapability {
     #submit;
 
     constructor({robot, submit}) {
-        super({robot});
+        super({robot: robot});
         this.#submit = submit;
     }
 

@@ -5,7 +5,9 @@ const {Buffer, isUtf8} = require("node:buffer");
 // Node 22's buffer.isUtf8 uses native simdutf, independently of ICU. This is
 // deliberately a whole-message Uint8Array decoder, not a streaming decoder.
 function decodeUtf8(input, {ignoreBOM = false} = {}) {
-    if (!(input instanceof Uint8Array)) throw new TypeError("Expected UTF-8 bytes");
+    if (!(input instanceof Uint8Array)) {
+        throw new TypeError("Expected UTF-8 bytes");
+    }
     // Snapshot exactly the view before validation and decoding (also for SAB).
     const bytes = Buffer.from(input);
     if (!isUtf8(bytes)) {
@@ -18,4 +20,4 @@ function decodeUtf8(input, {ignoreBOM = false} = {}) {
     return !ignoreBOM && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-module.exports = {decodeUtf8};
+module.exports = {decodeUtf8: decodeUtf8};

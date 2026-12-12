@@ -10,7 +10,9 @@ const errors = Object.freeze({ERR_RUNTIME_NATIVE_WRITES_DISABLED: 403, ERR_RUNTI
     ERR_RUNTIME_READ_TIMEOUT: 504, ERR_RUNTIME_BOOKING_POLICY: 403, ERR_RUNTIME_BOOKING_REVISION: 409});
 
 function noParams(body) {
-    if (Object.keys(body).length !== 0) throw new TypeError("Expected an empty object");
+    if (Object.keys(body).length !== 0) {
+        throw new TypeError("Expected an empty object");
+    }
     return undefined;
 }
 
@@ -40,22 +42,34 @@ function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, doc
         ["post", "/native-appointments/delete", "deleteNativeBooking"],
         ["post", "/native-appointments/replace", "replaceNativeBooking"]);
     app.get(BASE + "/native-appointments", (req, res) => {
-        if (req.originalUrl !== BASE + "/native-appointments") return res.sendStatus(404);
+        if (req.originalUrl !== BASE + "/native-appointments") {
+            return res.sendStatus(404);
+        }
         res.set("Cache-Control", "no-store").json(nativeAppointments());
     });
-    if (dock) routes.push(["post", "/dock", "dock", noParams]);
-    if (spot) routes.push(["post", "/open-robot/spot", "openRobotSpot", noParams]);
+    if (dock) {
+        routes.push(["post", "/dock", "dock", noParams]);
+    }
+    if (spot) {
+        routes.push(["post", "/open-robot/spot", "openRobotSpot", noParams]);
+    }
     if (positionSnapshot) {
         const path = BASE + "/position";
         app.get(path, (req, res) => {
-            if (req.method !== "GET" || req.originalUrl !== path) return res.sendStatus(404);
-            if (!isLoopback(req)) return res.sendStatus(403);
+            if (req.method !== "GET" || req.originalUrl !== path) {
+                return res.sendStatus(404);
+            }
+            if (!isLoopback(req)) {
+                return res.sendStatus(403);
+            }
             res.set("Cache-Control", "no-store").json(positionSnapshot());
         });
         routes.push(["post", "/position/read", "readCurrentPosition", noParams]);
     }
     app.get(BASE + "/observations", (req, res) => {
-        if (req.originalUrl !== BASE + "/observations") return res.sendStatus(404);
+        if (req.originalUrl !== BASE + "/observations") {
+            return res.sendStatus(404);
+        }
         res.set("Cache-Control", "no-store").json({...snapshot(),
             ...(pendingHistoryAvailable?.(req) === true ? {pendingHistoryAvailable: true} : {}),
             ...(speakerDiagnosticAvailable?.(req) === true ? {speakerDiagnosticAvailable: true} : {})});
@@ -63,15 +77,25 @@ function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, doc
     for (const [method, suffix, operation, params = body => body] of routes) {
         const path = BASE + suffix;
         app[method](path, async (req, res) => {
-            if (req.originalUrl !== path) return res.sendStatus(404);
-            if (operation === "readCurrentPosition" && !isLoopback(req)) return res.sendStatus(403);
-            if (MUTATIONS.has(operation) && !allowNativeWrites) return res.sendStatus(403);
-            if (!req.is("application/json")) return res.sendStatus(415);
-            if (req.body === null || typeof req.body !== "object" || Array.isArray(req.body)) return res.sendStatus(400);
+            if (req.originalUrl !== path) {
+                return res.sendStatus(404);
+            }
+            if (operation === "readCurrentPosition" && !isLoopback(req)) {
+                return res.sendStatus(403);
+            }
+            if (MUTATIONS.has(operation) && !allowNativeWrites) {
+                return res.sendStatus(403);
+            }
+            if (!req.is("application/json")) {
+                return res.sendStatus(415);
+            }
+            if (req.body === null || typeof req.body !== "object" || Array.isArray(req.body)) {
+                return res.sendStatus(400);
+            }
             try {
                 const typedParams = params(req.body);
                 const receipt = operation === "dock" ? await dock() : await submit(operation, typedParams);
-                const result = operation === "dock" ? {status: receipt.status, operation} : receipt;
+                const result = operation === "dock" ? {status: receipt.status, operation: operation} : receipt;
                 const confirmed = waitForReport.has(operation) ||
                     (operation === "resetConsumable" && ["saved", "memory"].includes(result.result));
                 res.status(result.status === "outcome-unknown" ? 503 : (confirmed ? 200 : 202)).set("Cache-Control", "no-store").json(result);
@@ -83,4 +107,4 @@ function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, doc
     }
 }
 
-module.exports = {mountWyzeExtensionRoutes};
+module.exports = {mountWyzeExtensionRoutes: mountWyzeExtensionRoutes};

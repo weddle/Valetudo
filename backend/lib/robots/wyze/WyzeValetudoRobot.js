@@ -1,3 +1,4 @@
+/* eslint max-classes-per-file: ["error", 16] -- Private capability adapters share the Wyze controller and are exported as one robot. */
 const fs = require("node:fs");
 const {validOptions} = require("./runtime/lib/OpenRobotTargets");
 const {OpenRobotTimer} = require("./runtime/lib/OpenRobotTimer");
@@ -67,27 +68,37 @@ const observationMeta = obs => ({
 
 class WyzeFanSpeed extends FanSpeedControlCapability {
     constructor(robot, submit) {
-        super({robot, presets: ["low", "medium", "high"].map(name => new ValetudoSelectionPreset({name, value: name}))});
+        super({robot: robot, presets: ["low", "medium", "high"].map(name => new ValetudoSelectionPreset({name: name, value: name}))});
         this.submit = submit;
     }
-    async selectPreset(preset) { await this.submit("writeFan", preset); }
+    async selectPreset(preset) {
+        await this.submit("writeFan", preset);
+    }
 }
 
 class WyzeCarpetMode extends CarpetModeControlCapability {
-    constructor(robot, submit, readPreferences) { super({robot}); this.submit = submit; this.readPreferences = readPreferences; }
+    constructor(robot, submit, readPreferences) {
+        super({robot: robot}); this.submit = submit; this.readPreferences = readPreferences;
+    }
     async isEnabled() {
         const report = this.readPreferences()?.carpet;
         if (typeof report?.value !== "boolean") {
             try {
                 const fresh = await this.submit("readCarpet");
-                if (typeof fresh?.value === "boolean") return fresh.value;
+                if (typeof fresh?.value === "boolean") {
+                    return fresh.value;
+                }
             } catch { /* Fall back to false if robot hasn't answered yet. */ }
             return false;
         }
         return report.value;
     }
-    async enable() { await this.submit("writeCarpet", true); }
-    async disable() { await this.submit("writeCarpet", false); }
+    async enable() {
+        await this.submit("writeCarpet", true);
+    }
+    async disable() {
+        await this.submit("writeCarpet", false);
+    }
 }
 
 const CONSUMABLE_DEFS = [
@@ -103,15 +114,19 @@ function readConsumablesIniMinutes() {
         const out = {};
         for (const line of text.split(/\r?\n/)) {
             const m = /^\s*(main_brush|side_brush|filter)_time\s*=\s*(\d+)\s*$/.exec(line);
-            if (m) out[m[1]] = Number(m[2]);
+            if (m) {
+                out[m[1]] = Number(m[2]);
+            }
         }
         return Object.keys(out).length ? out : null;
-    } catch { return null; }
+    } catch {
+        return null;
+    }
 }
 
 class WyzeConsumableMonitoring extends ConsumableMonitoringCapability {
     constructor(robot, submit, readMaintenance, readOpenRobot) {
-        super({robot});
+        super({robot: robot});
         this.submit = submit;
         this.readMaintenance = readMaintenance;
         this.readOpenRobot = readOpenRobot;
@@ -125,7 +140,9 @@ class WyzeConsumableMonitoring extends ConsumableMonitoringCapability {
     }
     async getConsumables() {
         const openRobot = this.readOpenRobot();
-        if (openRobot?.stale) return [];
+        if (openRobot?.stale) {
+            return [];
+        }
         const iniMinutes = openRobot?.usageMinutes ?? readConsumablesIniMinutes();
         if (iniMinutes) {
             return CONSUMABLE_DEFS.map(d => {
@@ -139,10 +156,14 @@ class WyzeConsumableMonitoring extends ConsumableMonitoringCapability {
         }
         let obs = this.readMaintenance()?.consumables?.value;
         if (!obs) {
-            try { await this.submit("readConsumables"); } catch { /* Best-effort read. */ }
+            try {
+                await this.submit("readConsumables");
+            } catch { /* Best-effort read. */ }
             obs = this.readMaintenance()?.consumables?.value;
         }
-        if (!obs) return [];
+        if (!obs) {
+            return [];
+        }
         return CONSUMABLE_DEFS.map(d => {
             const usedMinutes = Math.max(0, Number(obs[d.part] ?? 0) * 60);
             const remaining = Math.max(0, Math.round(d.maxMinutes - usedMinutes));
@@ -154,7 +175,9 @@ class WyzeConsumableMonitoring extends ConsumableMonitoringCapability {
     }
     async resetConsumable(type, subType) {
         const match = CONSUMABLE_DEFS.find(d => d.type === type && d.subType === subType);
-        if (!match) throw new Error("Unsupported consumable");
+        if (!match) {
+            throw new Error("Unsupported consumable");
+        }
         await this.submit("resetConsumable", {part: match.part});
     }
 }
@@ -164,7 +187,9 @@ const LOCATE_CUE = "/usr/share/audio/english/31sound_I_am_here.mp3";
 let lastLocateAt = 0;
 function playLocateCue() {
     const now = Date.now();
-    if (now - lastLocateAt < 2500) return Promise.resolve();
+    if (now - lastLocateAt < 2500) {
+        return Promise.resolve();
+    }
     lastLocateAt = now;
     if (!fs.existsSync(LOCATE_PLAYER) || !fs.existsSync(LOCATE_CUE)) {
         return Promise.reject(new Error("Audio player or cue file not found on device"));
@@ -173,26 +198,36 @@ function playLocateCue() {
         const child = spawn(LOCATE_PLAYER, [LOCATE_CUE], {stdio: "ignore", cwd: "/"});
         child.once("error", reject);
         child.once("spawn", () => resolve());
-        setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5000).unref();
+        setTimeout(() => {
+            try {
+                child.kill("SIGKILL");
+            } catch {
+                // The playback process can exit before the timeout.
+            }
+        }, 5000).unref();
     });
 }
 
 class WyzeLocate extends LocateCapability {
     constructor(robot, play) {
-        super({robot});
+        super({robot: robot});
         this.play = play;
     }
 
-    async locate() { await this.play(); }
+    async locate() {
+        await this.play();
+    }
 }
 
 class WyzeSpeakerTest extends SpeakerTestCapability {
     constructor(robot, play) {
-        super({robot});
+        super({robot: robot});
         this.play = play;
     }
 
-    async playTestSound() { await this.play(); }
+    async playTestSound() {
+        await this.play();
+    }
 }
 
 function nativeRoomId(segment) {
@@ -206,7 +241,7 @@ function nativeRoomId(segment) {
 
 class WyzeMapSegmentation extends MapSegmentationCapability {
     constructor(robot, submit, targets) {
-        super({robot});
+        super({robot: robot});
         this.submit = submit;
         this.targets = targets;
     }
@@ -225,13 +260,13 @@ class WyzeMapSegmentation extends MapSegmentationCapability {
             await this.submit("openRobotTargets", {options: passes, selection: {kind: "rooms", ids: roomsId}});
             return;
         }
-        await this.submit("cleanRooms", {roomsId});
+        await this.submit("cleanRooms", {roomsId: roomsId});
     }
 }
 
 class WyzeGoTo extends GoToLocationCapability {
     constructor(robot, submit) {
-        super({robot});
+        super({robot: robot});
         this.submit = submit;
     }
 
@@ -242,7 +277,7 @@ class WyzeGoTo extends GoToLocationCapability {
 
 class WyzeZoneCleaning extends ZoneCleaningCapability {
     constructor(robot, submit, getGrid, targets) {
-        super({robot});
+        super({robot: robot});
         this.submit = submit;
         this.getGrid = getGrid;
         this.targets = targets;
@@ -252,7 +287,9 @@ class WyzeZoneCleaning extends ZoneCleaningCapability {
     }
     async start(options) {
         const info = this.getGrid();
-        if (!info?.grid) throw new Error("No active map grid available for zone cleaning");
+        if (!info?.grid) {
+            throw new Error("No active map grid available for zone cleaning");
+        }
         const transform = createMapTransform(info.grid, {flipY: true});
         const support = this.targets();
         const passes = {iterations: options?.iterations ?? 1, customOrder: false};
@@ -263,51 +300,63 @@ class WyzeZoneCleaning extends ZoneCleaningCapability {
         const lists = zones.map(zone => ["pA", "pB", "pC", "pD"].map(k => transform.toNative(zone.points[k])));
         if (support) {
             const areas = lists.map(pts => pts.map(p => [p.x, p.y]));
-            await this.submit("openRobotTargets", {options: passes, selection: {kind: "zones", areas}});
+            await this.submit("openRobotTargets", {options: passes, selection: {kind: "zones", areas: areas}});
             return;
         }
         const areas = lists.map(pts => ({PointList: pts.map(p => ({PointX: p.x, PointY: p.y}))}));
-        await this.submit("cleanZones", {areas});
+        await this.submit("cleanZones", {areas: areas});
     }
 }
 
 class WyzeMapSegmentRename extends MapSegmentRenameCapability {
-    constructor(robot, submit, getGrid) { super({robot}); this.submit = submit; this.getGrid = getGrid; }
+    constructor(robot, submit, getGrid) {
+        super({robot: robot}); this.submit = submit; this.getGrid = getGrid;
+    }
     async renameSegment(segment, name) {
         const info = this.getGrid();
         const roomId = nativeRoomId(segment);
-        if (!info?.mapId || !Number.isInteger(roomId)) throw new Error("Active map and valid segment ID required");
-        await this.submit("renameRoom", {mapId: info.mapId, roomId, name});
+        if (!info?.mapId || !Number.isInteger(roomId)) {
+            throw new Error("Active map and valid segment ID required");
+        }
+        await this.submit("renameRoom", {mapId: info.mapId, roomId: roomId, name: name});
     }
 }
 
 class WyzeMapSegmentEdit extends MapSegmentEditCapability {
-    constructor(robot, submit, getGrid) { super({robot}); this.submit = submit; this.getGrid = getGrid; }
+    constructor(robot, submit, getGrid) {
+        super({robot: robot}); this.submit = submit; this.getGrid = getGrid;
+    }
     async joinSegments(segmentA, segmentB) {
         const info = this.getGrid();
         const roomA = nativeRoomId(segmentA);
         const roomB = nativeRoomId(segmentB);
-        if (!info?.mapId || !Number.isInteger(roomA) || !Number.isInteger(roomB)) throw new Error("Active map and valid segment IDs required");
-        await this.submit("mergeRooms", {mapId: info.mapId, roomA, roomB});
+        if (!info?.mapId || !Number.isInteger(roomA) || !Number.isInteger(roomB)) {
+            throw new Error("Active map and valid segment IDs required");
+        }
+        await this.submit("mergeRooms", {mapId: info.mapId, roomA: roomA, roomB: roomB});
     }
     async splitSegment(segment, pA, pB) {
         const info = this.getGrid();
         const roomId = nativeRoomId(segment);
-        if (!info?.mapId || !info?.grid || !Number.isInteger(roomId)) throw new Error("Active map and valid segment ID required");
+        if (!info?.mapId || !info?.grid || !Number.isInteger(roomId)) {
+            throw new Error("Active map and valid segment ID required");
+        }
         const transform = createMapTransform(info.grid, {flipY: true});
-        await this.submit("splitRoom", {mapId: info.mapId, roomId, pA: transform.toNative(pA), pB: transform.toNative(pB)});
+        await this.submit("splitRoom", {mapId: info.mapId, roomId: roomId, pA: transform.toNative(pA), pB: transform.toNative(pB)});
     }
 }
 
 class WyzeCombinedVirtualRestrictions extends CombinedVirtualRestrictionsCapability {
     constructor(robot, submit, getGrid) {
-        super({robot, supportedRestrictedZoneTypes: [ValetudoRestrictedZone.TYPE.REGULAR]});
+        super({robot: robot, supportedRestrictedZoneTypes: [ValetudoRestrictedZone.TYPE.REGULAR]});
         this.submit = submit;
         this.getGrid = getGrid;
     }
     async setVirtualRestrictions(virtualRestrictions) {
         const info = this.getGrid();
-        if (!info?.grid) throw new Error("No active map grid available for restrictions");
+        if (!info?.grid) {
+            throw new Error("No active map grid available for restrictions");
+        }
         const transform = createMapTransform(info.grid, {flipY: true});
         const {restrictedZones: zones, virtualWalls: lines} = virtualRestrictions;
         if (!Array.isArray(lines) || !Array.isArray(zones)) {
@@ -322,18 +371,22 @@ class WyzeCombinedVirtualRestrictions extends CombinedVirtualRestrictionsCapabil
             virwallList.push({ID: virwallList.length + 1, Type: 5, Count: 2,
                 PointList: pts.map(p => ({PointX: p.x, PointY: p.y}))});
         }
-        await this.submit("setRestrictions", {virwallList});
+        await this.submit("setRestrictions", {virwallList: virwallList});
     }
 }
 
 class WyzeMappingPass extends MappingPassCapability {
-    constructor(robot, submit) { super({robot}); this.submit = submit; }
-    async startMapping() { await this.submit("mappingPass"); }
+    constructor(robot, submit) {
+        super({robot: robot}); this.submit = submit;
+    }
+    async startMapping() {
+        await this.submit("mappingPass");
+    }
 }
 
 class WyzeMapReset extends MapResetCapability {
     constructor(robot, submit, readMaps, readOpenRobot) {
-        super({robot});
+        super({robot: robot});
         this.submit = submit;
         this.readMaps = readMaps;
         this.readOpenRobot = readOpenRobot;
@@ -352,14 +405,18 @@ class WyzeMapReset extends MapResetCapability {
             return;
         }
         const mapId = this.readMaps()?.inventory?.reportedCurrentId;
-        if (!Number.isInteger(mapId) || mapId <= 0) throw new Error("No active saved map to reset");
-        await this.submit("deleteSavedMap", {mapId});
+        if (!Number.isInteger(mapId) || mapId <= 0) {
+            throw new Error("No active saved map to reset");
+        }
+        await this.submit("deleteSavedMap", {mapId: mapId});
         this.robot.clearValetudoMap();
     }
 }
 
 class WyzePendingMapChangeHandling extends PendingMapChangeHandlingCapability {
-    constructor(robot, submit, readMaps) { super({robot}); this.submit = submit; this.readMaps = readMaps; }
+    constructor(robot, submit, readMaps) {
+        super({robot: robot}); this.submit = submit; this.readMaps = readMaps;
+    }
     async hasPendingChange() {
         const pending = this.readMaps()?.pending?.state;
         return pending === "save" || pending === "replace-or-save";
@@ -384,17 +441,23 @@ class WyzeActiveMapQuirk extends Quirk {
             getter: async () => {
                 const inv = readMaps()?.inventory;
                 const maps = (inv?.maps ?? []).filter(m => m.addressable);
-                if (!maps.length) return "none";
+                if (!maps.length) {
+                    return "none";
+                }
                 const current = maps.find(m => m.id === inv.reportedCurrentId) ?? maps[0];
                 return `${current.name || "Map"} (${current.id})`;
             },
             setter: async value => {
                 const match = /\((\d+)\)$/.exec(String(value));
-                if (!match) throw new Error("Invalid saved map selection");
+                if (!match) {
+                    throw new Error("Invalid saved map selection");
+                }
                 const mapId = Number(match[1]);
                 const maps = (readMaps()?.inventory?.maps ?? []).filter(m => m.addressable);
-                if (!maps.some(m => m.id === mapId)) throw new Error("Selected map ID is not in saved map inventory");
-                await submit("selectSavedMap", {mapId});
+                if (!maps.some(m => m.id === mapId)) {
+                    throw new Error("Selected map ID is not in saved map inventory");
+                }
+                await submit("selectSavedMap", {mapId: mapId});
             }
         });
         this.#submit = submit;
@@ -435,7 +498,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
     #mapCapture;
     #firmwareVersion;
     #submit = async (operation, params) => {
-        if (!this.#started || this.#closed) throw Object.assign(new Error("Wyze runtime unavailable"), {code: "ERR_RUNTIME_NOT_CONNECTED"});
+        if (!this.#started || this.#closed) {
+            throw Object.assign(new Error("Wyze runtime unavailable"), {code: "ERR_RUNTIME_NOT_CONNECTED"});
+        }
         return this.#controller.submit(operation, params);
     };
     #unknownMap = new ValetudoMap({size: {x: 1, y: 1}, pixelSize: 1, layers: [], entities: [],
@@ -449,7 +514,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
             typeof controller?.[method] === "function") || (mapCapture === true && typeof controller.positionSnapshot !== "function")) {
             throw new TypeError("WyzeValetudoRobot requires an injected runtime controller");
         }
-        super({config, valetudoEventStore});
+        super({config: config, valetudoEventStore: valetudoEventStore});
         this.#controller = controller;
         this.#localRuntime = NativeState.configured(config);
         this.#timerPolicy = new OpenRobotTimer(() => controller.openRobotSnapshot?.(), this.#submit);
@@ -461,8 +526,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             allowNativeBookingReconciliation: this.#allowNativeWrites && allowNativeBookingReconciliation === true});
         const maintenance = createMaintenanceCapabilities({robot: this, submit: this.#submit,
             localQuietHours: () => !!this.#controller.openRobotSnapshot?.()?.settings,
-            readSnapshot: () => this.#controller.maintenanceSnapshot(), quietHours, allowNativeWrites: this.#allowNativeWrites,
-            upstream: {CurrentStatisticsCapability, ValetudoDataPoint, DoNotDisturbCapability, ValetudoDNDConfiguration}});
+            readSnapshot: () => this.#controller.maintenanceSnapshot(), quietHours: quietHours, allowNativeWrites: this.#allowNativeWrites,
+            upstream: {CurrentStatisticsCapability: CurrentStatisticsCapability, ValetudoDataPoint: ValetudoDataPoint, DoNotDisturbCapability: DoNotDisturbCapability, ValetudoDNDConfiguration: ValetudoDNDConfiguration}});
         maintenance.forEach(capability => this.registerCapability(capability));
         if (this.#localRuntime) {
             this.registerCapability(new WyzeTotalStatisticsCapability(this, () => this.#controller.openRobotSnapshot?.()));
@@ -521,7 +586,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
         // Keep the independent dock operation available via the typed extension.
         if (this.#allowNativeWrites || commissionControls === true) {
             this.registerCapability(new WyzeBasicControlCapability({robot: this, submit: async action => {
-                if (!this.#started || this.#closed) throw new Error("Wyze runtime unavailable");
+                if (!this.#started || this.#closed) {
+                    throw new Error("Wyze runtime unavailable");
+                }
                 return this.#controller.command(action);
             }}));
         }
@@ -542,9 +609,15 @@ class WyzeValetudoRobot extends ValetudoRobot {
         return details;
     }
 
-    getManufacturer() { return "Wyze"; }
-    getModelName() { return "WVCR200S"; }
-    getProperties() { return this.#firmwareVersion === undefined ? {} : {firmwareVersion: this.#firmwareVersion}; }
+    getManufacturer() {
+        return "Wyze";
+    }
+    getModelName() {
+        return "WVCR200S";
+    }
+    getProperties() {
+        return this.#firmwareVersion === undefined ? {} : {firmwareVersion: this.#firmwareVersion};
+    }
 
     /**
      * @param {import("express").Application} app
@@ -561,27 +634,31 @@ class WyzeValetudoRobot extends ValetudoRobot {
         mountWyzeExtensionRoutes(app, {submit: async (operation, params) => {
             const allowed = operation === "reconcileNativeBookings" ? this.#bookingPolicy.allowNativeBookingReconciliation :
                 ["deleteNativeBooking", "replaceNativeBooking"].includes(operation) ? this.#bookingPolicy.allowNativeBookingEdits : true;
-            if (!allowed) throw Object.assign(new Error("Native appointment operation is disabled"), {code: "ERR_RUNTIME_BOOKING_POLICY"});
+            if (!allowed) {
+                throw Object.assign(new Error("Native appointment operation is disabled"), {code: "ERR_RUNTIME_BOOKING_POLICY"});
+            }
             return this.#submit(operation, params);
-        }, allowNativeWrites: this.#allowNativeWrites, spot, pendingHistoryAvailable, speakerDiagnosticAvailable,
-            positionSnapshot: this.#mapCapture ? () => this.#controller.positionSnapshot() : undefined,
-            nativeAppointments: () => {
-                const snapshot = this.#controller.nativeBookingSnapshot();
-                return {...snapshot,
-                    allowNativeBookingEdits: this.#bookingPolicy.allowNativeBookingEdits && snapshot.allowNativeBookingEdits,
-                    allowNativeBookingReconciliation: this.#bookingPolicy.allowNativeBookingReconciliation && snapshot.allowNativeBookingReconciliation};
-            },
-            dock: this.#enableControls ? async () => {
-                if (!this.#started || this.#closed) throw Object.assign(new Error("Wyze runtime unavailable"),
+        }, allowNativeWrites: this.#allowNativeWrites, spot: spot, pendingHistoryAvailable: pendingHistoryAvailable, speakerDiagnosticAvailable: speakerDiagnosticAvailable,
+        positionSnapshot: this.#mapCapture ? () => this.#controller.positionSnapshot() : undefined,
+        nativeAppointments: () => {
+            const snapshot = this.#controller.nativeBookingSnapshot();
+            return {...snapshot,
+                allowNativeBookingEdits: this.#bookingPolicy.allowNativeBookingEdits && snapshot.allowNativeBookingEdits,
+                allowNativeBookingReconciliation: this.#bookingPolicy.allowNativeBookingReconciliation && snapshot.allowNativeBookingReconciliation};
+        },
+        dock: this.#enableControls ? async () => {
+            if (!this.#started || this.#closed) {
+                throw Object.assign(new Error("Wyze runtime unavailable"),
                     {code: "ERR_RUNTIME_NOT_CONNECTED"});
-                return this.#controller.command("home");
-            } : undefined,
-            snapshot: () => {
-                const {session, history, consumables, quietHours} = this.#controller.maintenanceSnapshot();
-                return {session, history, consumables, quietHours, allowNativeWrites: this.#allowNativeWrites,
-                    dockEnabled: this.#enableControls, ...this.#controller.featureAvailability(),
-                    preferences: this.#controller.preferenceSnapshot(), maps: this.#controller.mapSnapshot()};
-            }});
+            }
+            return this.#controller.command("home");
+        } : undefined,
+        snapshot: () => {
+            const {session, history, consumables, quietHours} = this.#controller.maintenanceSnapshot();
+            return {session: session, history: history, consumables: consumables, quietHours: quietHours, allowNativeWrites: this.#allowNativeWrites,
+                dockEnabled: this.#enableControls, ...this.#controller.featureAvailability(),
+                preferences: this.#controller.preferenceSnapshot(), maps: this.#controller.mapSnapshot()};
+        }});
     }
 
     // No active map polling or timer. App-liveness/wire policy belongs to the controller.
@@ -595,10 +672,14 @@ class WyzeValetudoRobot extends ValetudoRobot {
     }
 
     #scheduleReconnect() {
-        if (this.#closed || this.#reconnectTimer) return;
+        if (this.#closed || this.#reconnectTimer) {
+            return;
+        }
         this.#reconnectTimer = setTimeout(async () => {
             this.#reconnectTimer = null;
-            if (this.#closed) return;
+            if (this.#closed) {
+                return;
+            }
             try {
                 await this.#controller.connect();
             } catch {
@@ -610,11 +691,15 @@ class WyzeValetudoRobot extends ValetudoRobot {
     }
 
     #connectionListener = phase => {
-        if (phase === "disconnected" && !this.#closed) this.#scheduleReconnect();
+        if (phase === "disconnected" && !this.#closed) {
+            this.#scheduleReconnect();
+        }
     };
 
     async startup() {
-        if (this.#started || this.#closed) return;
+        if (this.#started || this.#closed) {
+            return;
+        }
         this.#started = true;
         this.#controller.on("observation", this.#observationListener);
         this.#controller.on("error", this.#errorListener);
@@ -622,7 +707,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
         this.parseAndUpdateState(this.#controller.snapshot());
         // Defer connect past synchronous WebServer/OpenAPI initialization so connectTimeoutMs isn't consumed by event-loop startup.
         setImmediate(async () => {
-            if (this.#closed) return;
+            if (this.#closed) {
+                return;
+            }
             try {
                 await this.#controller.connect();
             } catch {
@@ -634,7 +721,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
     }
 
     async shutdown() {
-        if (this.#closed) return;
+        if (this.#closed) {
+            return;
+        }
         this.#closed = true;
         clearTimeout(this.#reconnectTimer);
         this.#reconnectTimer = null;
@@ -663,17 +752,21 @@ class WyzeValetudoRobot extends ValetudoRobot {
         let value = coldOrUnseeded ? undefined : (MODES[rawMode] ?? (typeof rawMode === "number" && rawMode > 0 ? VALUE.CLEANING : undefined));
         const report = this.#localRuntime ? this.#controller.openRobotSnapshot?.() : undefined;
         const current = ["serial", "simulated"].includes(report?.backend) && !report.stale;
-        if (current) this.#receivedNative = true;
+        if (current) {
+            this.#receivedNative = true;
+        }
         const fresh = current && report.telemetryFresh;
         const installed = fresh ? report.dustbinInstalled : undefined;
-        if (value === VALUE.IDLE && charge === 1) value = VALUE.DOCKED;
+        if (value === VALUE.IDLE && charge === 1) {
+            value = VALUE.DOCKED;
+        }
         const stateMeta = fields ? {
             ...observationMeta(status), grade: "cache", faultCode: faultRaw,
             reportedCharge: charge, batteryFull: "unknown"
-        } : {session, grade: "unknown", sourceFreshness: "unverified"};
+        } : {session: session, grade: "unknown", sourceFreshness: "unverified"};
         const task = this.#localRuntime ?
             (this.#receivedNative && !this.#closed ? NativeState.project(report) : null) :
-            (value === undefined ? null : {value, flag: StatusStateAttribute.FLAG.NONE});
+            (value === undefined ? null : {value: value, flag: StatusStateAttribute.FLAG.NONE});
         const showBattery = !coldOrUnseeded && battery !== undefined && (!this.#localRuntime || fresh);
         const charging = charge === 1 && (!this.#localRuntime || report?.dock?.contact === true);
         const statusKey = this.#localRuntime ?
@@ -684,7 +777,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.#statusKey = statusKey;
             this.state.metaData.wyzeObservation = stateMeta;
             this.#setAttribute(StatusStateAttribute, task ?
-                new StatusStateAttribute({...task, metaData: this.#localRuntime ? {session, source: "openRobot"} : {...stateMeta}}) : null);
+                new StatusStateAttribute({...task, metaData: this.#localRuntime ? {session: session, source: "openRobot"} : {...stateMeta}}) : null);
             this.#setAttribute(BatteryStateAttribute, showBattery ?
                 new BatteryStateAttribute({level: battery, metaData: {...stateMeta},
                     flag: charging ? BatteryStateAttribute.FLAG.CHARGING : BatteryStateAttribute.FLAG.NONE}) : null);
@@ -757,26 +850,32 @@ class WyzeValetudoRobot extends ValetudoRobot {
             }
         }
         const preferences = this.#controller.preferenceSnapshot();
-        const fan = session != null && preferences?.session === session ? preferences.fan : null;
+        const fan = session !== undefined && session !== null && preferences?.session === session ? preferences.fan : null;
         const fanChanged = (this.#fanReport ?? null) !== fan;
         if (fanChanged) {
             this.#fanReport = fan;
             const type = PresetSelectionStateAttribute.TYPE.FAN_SPEED;
             if (fan?.value) {
-                this.state.upsertFirstMatchingAttribute(new PresetSelectionStateAttribute({type, value: fan.value,
-                    metaData: {wyzeObservation: {session, receivedAt: fan.receivedAt, grade: fan.grade,
+                this.state.upsertFirstMatchingAttribute(new PresetSelectionStateAttribute({type: type, value: fan.value,
+                    metaData: {wyzeObservation: {session: session, receivedAt: fan.receivedAt, grade: fan.grade,
                         sourceFreshness: fan.sourceFreshness, outcome: fan.outcome}}}));
             } else {
-                this.state.removeMatchingAttributes({attributeClass: PresetSelectionStateAttribute.name, type});
+                this.state.removeMatchingAttributes({attributeClass: PresetSelectionStateAttribute.name, type: type});
             }
         }
-        if (stateChanged || fanChanged) this.emitStateAttributesUpdated();
-        if (mapChanged) this.emitMapUpdated();
+        if (stateChanged || fanChanged) {
+            this.emitStateAttributesUpdated();
+        }
+        if (mapChanged) {
+            this.emitMapUpdated();
+        }
     }
 
     #restrictionEntities(observedMap) {
         const list = observedMap?.restrictions;
-        if (!observedMap?.grid || !Array.isArray(list) || !list.length) return [];
+        if (!observedMap?.grid || !Array.isArray(list) || !list.length) {
+            return [];
+        }
         let transform;
         try {
             transform = createMapTransform(observedMap.grid, {flipY: true});
@@ -785,7 +884,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
         }
         const out = [];
         for (const r of list) {
-            if (!Array.isArray(r?.points) || ![2, 4].includes(r.points.length)) continue;
+            if (!Array.isArray(r?.points) || ![2, 4].includes(r.points.length)) {
+                continue;
+            }
             const coords = [];
             try {
                 for (const p of r.points) {
@@ -805,8 +906,11 @@ class WyzeValetudoRobot extends ValetudoRobot {
     }
 
     #setAttribute(ctor, attribute) {
-        if (attribute) this.state.upsertFirstMatchingAttribute(attribute);
-        else this.state.removeMatchingAttributes({attributeClass: ctor.name});
+        if (attribute) {
+            this.state.upsertFirstMatchingAttribute(attribute);
+        } else {
+            this.state.removeMatchingAttributes({attributeClass: ctor.name});
+        }
     }
 }
 

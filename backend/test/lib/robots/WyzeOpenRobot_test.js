@@ -1059,7 +1059,7 @@ test("All five named floors retain native feedback and history on the matching W
     for (let slot = 1; slot <= 5; slot++) {
         // Names are limited by UTF-8 size. The JSON wire representation can be longer.
         const name = slot + '"'.repeat(127);
-        const saved = await controller.submit("openRobotFloor", {action: "save", slot, name});
+        const saved = await controller.submit("openRobotFloor", {action: "save", slot: slot, name: name});
         assert.equal(saved.slots[slot], name);
         assert.ok(saved.space.sizes[slot] > 0 && saved.space.availableBytes > 0);
         assert.deepEqual(saved.space.unreadable, []);

@@ -11,19 +11,25 @@ const Wyze = require("../../../lib/robots/wyze/WyzeValetudoRobot");
 async function fixture(t, requireNative = false) {
     const messages = [];
     const transport = Object.assign(new EventEmitter(), {
-        async connect() {},
-        close() { this.emit("disconnect"); },
-        async sendJson(message) {
+        connect: async function() {},
+        close: function() {
+            this.emit("disconnect");
+        },
+        sendJson: async function(message) {
             messages.push(message);
-            if (this.hold) await new Promise(resolve => { this.release = resolve; });
+            if (this.hold) {
+                await new Promise(resolve => {
+                    this.release = resolve;
+                });
+            }
         }
     });
-    const controller = new RuntimeController({transport, store: new ObservationStore(),
+    const controller = new RuntimeController({transport: transport, store: new ObservationStore(),
         enableControls: true, allowNativeWrites: true, readTimeoutMs: 10, requireNative: requireNative});
     t.after(() => controller.close());
     await controller.connect();
     await delay(60);
-    return {controller, messages, transport};
+    return {controller: controller, messages: messages, transport: transport};
 }
 
 test("configured native controls wait for a fresh report, expire and recover on an unchanged mode", async t => {
@@ -107,7 +113,7 @@ test("disconnect cancels the pending stop", async t => {
 test("start and resume select stock area, exploration and room controls", async t => {
     const {controller, transport, messages} = await fixture(t);
     for (const [mode, type] of [[9, 6], [46, 7], [27, 0], [4, 0]]) {
-        transport.emit("frame", {selector: 1, payload: Buffer.from(JSON.stringify({mode}))});
+        transport.emit("frame", {selector: 1, payload: Buffer.from(JSON.stringify({mode: mode}))});
         for (const [action, value] of [["start", 1], ["resume", 1], ["pause", 2], ["stop", 0]]) {
             await controller.command(action);
             assert.equal(messages.at(-1).type, type);
@@ -124,18 +130,26 @@ test("a virtual wall by itself must never become a clear", async t => {
     const messages = [];
     const grid = {width: 100, height: 100, resolution: 0.05, minX: 0, minY: 0, maxX: 5, maxY: 5};
     const controller = Object.assign(new EventEmitter(), {
-        connect() {}, close() {}, snapshot() { return {}; }, command() {},
-        submit(...args) { messages.push(args); }, maintenanceSnapshot() {}, preferenceSnapshot() {},
-        mapSnapshot() {}, nativeBookingSnapshot() {}, featureAvailability() {},
-        activeDisplayGrid() { return {mapId: 1, grid}; }
+        connect: function() {}, close: function() {}, snapshot: function() {
+            return {};
+        }, command: function() {},
+        submit: function(...args) {
+            messages.push(args);
+        }, maintenanceSnapshot: function() {}, preferenceSnapshot: function() {},
+        mapSnapshot: function() {}, nativeBookingSnapshot: function() {}, featureAvailability: function() {},
+        activeDisplayGrid: function() {
+            return {mapId: 1, grid: grid};
+        }
     });
-    const robot = new Wyze({controller, config: {get() { return false; }}, valetudoEventStore: {},
-        enableControls: true, allowNativeWrites: true});
+    const robot = new Wyze({controller: controller, config: {get: function() {
+        return false;
+    }}, valetudoEventStore: {},
+    enableControls: true, allowNativeWrites: true});
     t.after(() => robot.shutdown());
     await robot.startup();
     const caps = robot.capabilities.CombinedVirtualRestrictionsCapability;
     const points = {pA: {x: 10, y: 20}, pB: {x: 50, y: 20}};
-    await caps.setVirtualRestrictions({restrictedZones: [], virtualWalls: [{points}]});
+    await caps.setVirtualRestrictions({restrictedZones: [], virtualWalls: [{points: points}]});
     const [operation, {virwallList}] = messages.at(-1);
     assert.equal(operation, "setRestrictions");
     assert.equal(virwallList.length, 1);
@@ -143,7 +157,7 @@ test("a virtual wall by itself must never become a clear", async t => {
     assert.equal(virwallList[0].PointList.length, 2);
     const wall = virwallList[0].PointList.map(p => ({x: p.PointX, y: p.PointY}));
     robot.parseAndUpdateState({session: 1, nativeDisplay: {
-        grid, session: 1, mapId: 1, restrictions: [{points: wall}],
+        grid: grid, session: 1, mapId: 1, restrictions: [{points: wall}],
         raster: {size: {x: 500, y: 500}, pixelSize: 5, layers: []}
     }});
     const line = robot.state.map.entities.find(entity => entity.type === "virtual_wall");
@@ -152,8 +166,8 @@ test("a virtual wall by itself must never become a clear", async t => {
     await assert.rejects(caps.setVirtualRestrictions({virtualWalls: []}));
     const rooms = robot.capabilities.MapSegmentationCapability;
     for (const id of ["12junk", "1.5", "01", [10], 256]) {
-        await assert.rejects(rooms.executeSegmentAction([{id}]), TypeError);
-        await assert.rejects(robot.capabilities.MapSegmentRenameCapability.renameSegment({id}, "Den"), TypeError);
+        await assert.rejects(rooms.executeSegmentAction([{id: id}]), TypeError);
+        await assert.rejects(robot.capabilities.MapSegmentRenameCapability.renameSegment({id: id}, "Den"), TypeError);
     }
     await assert.rejects(rooms.executeSegmentAction([{id: "10"}], {iterations: 2}), TypeError);
 });
@@ -200,7 +214,9 @@ test("a delayed Wi-Fi utility does not block pause or allow overlapping changes"
     const wifi = new Wifi({robot: {}});
     const config = {ssid: "fixture", credentials: {type: "wpa2_psk", typeSpecificSettings: {password: "test-only"}}};
     let finished = false;
-    const failed = assert.rejects(wifi.setWifiConfiguration(config), /list_networks failed/).then(() => { finished = true; });
+    const failed = assert.rejects(wifi.setWifiConfiguration(config), /list_networks failed/).then(() => {
+        finished = true;
+    });
     await assert.rejects(wifi.setWifiConfiguration(config), /already in progress/);
     await delay(50);
     await controller.command("pause");

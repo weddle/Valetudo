@@ -70,8 +70,12 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
     async setWifiConfiguration(wifiConfig) {
         const iface = this.networkInterface;
         if (!/^[a-zA-Z0-9_.-]+$/.test(iface) || !Number.isSafeInteger(this.testRollbackSeconds) ||
-            this.testRollbackSeconds < 0) throw new Error("Invalid Wi-Fi watchdog settings");
-        if (changing.has(iface)) throw new Error("Wi-Fi configuration already in progress");
+            this.testRollbackSeconds < 0) {
+            throw new Error("Invalid Wi-Fi watchdog settings");
+        }
+        if (changing.has(iface)) {
+            throw new Error("Wi-Fi configuration already in progress");
+        }
         changing.add(iface);
         try {
             await this.#configure(wifiConfig);
@@ -140,7 +144,9 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
         const networks = await wpaCli(iface, ["list_networks"]);
         const currentId = networks.split("\n").slice(1).map(row => row.split("\t"))
             .find(columns => columns[3]?.includes("[CURRENT]"))?.[0];
-        if (!/^\d+$/.test(currentId ?? "")) throw new Error("No current Wi-Fi network for rollback");
+        if (!/^\d+$/.test(currentId ?? "")) {
+            throw new Error("No current Wi-Fi network for rollback");
+        }
 
         const newIdRaw = await wpaCli(iface, ["add_network"]);
         if (!/^\d+$/.test(newIdRaw) || newIdRaw === currentId) {
@@ -155,10 +161,14 @@ class WyzeWifiConfigurationCapability extends LinuxWifiConfigurationCapability {
                 ["set_network", newId, "psk", hexPsk],
                 ["set_network", newId, "scan_ssid", "1"],
             ]) {
-                if (await wpaCli(iface, cmd) !== "OK") throw new Error(`wpa_cli ${cmd[2]} rejected`);
+                if (await wpaCli(iface, cmd) !== "OK") {
+                    throw new Error(`wpa_cli ${cmd[2]} rejected`);
+                }
             }
         } catch (err) {
-            try { await wpaCli(iface, ["remove_network", newId]); } catch { /* ignore cleanup error */ }
+            try {
+                await wpaCli(iface, ["remove_network", newId]);
+            } catch { /* ignore cleanup error */ }
             throw err;
         }
 
