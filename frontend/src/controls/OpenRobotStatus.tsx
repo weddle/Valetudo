@@ -66,6 +66,7 @@ type Report = null | {stale: true} | {
     };
     timer?: {fan: string | null; slot: number | null; floorId: string | null; ticket: string | null};
     exploration?: {stage: keyof typeof mappingStages; visited: number; skipped: number; floorCm2: number};
+    targets?: {job: {current: number; total: number; ordered: boolean; room: number | null} | null};
     spot?: {mapped: boolean};
     recoveryRequired?: boolean;
     statistics?: OpenRobotHistory & {count: number};
@@ -201,6 +202,8 @@ const OpenRobotStatus = (): React.ReactElement | null => {
             </Typography>
             {job && <Typography variant="body2">
                 {missionNames[job.kind]}{job.paused && " · Paused"}
+                {data.targets?.job && ` · Pass ${data.targets.job.current} of ${data.targets.job.total}`}
+                {data.targets?.job?.room != null && ` · Room ${data.targets.job.room}`}
                 {job.waypointsTotal > 0 && ["clean", "zones", "rooms", "spot"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
             </Typography>}

@@ -501,12 +501,19 @@ export const useGoToMutation = (
     });
 };
 
+// Wyze negotiates passes and order with the currently connected firmware.
+// Refresh when opening the actions after a runtime reconnect.
+const useCleaningPropertiesStaleTime = () => {
+    const {data} = useRobotInformationQuery();
+    return data?.manufacturer === "Wyze" && data.modelName === "WVCR200S" ? 0 : Infinity;
+};
+
 export const useZonePropertiesQuery = () => {
+    const staleTime = useCleaningPropertiesStaleTime();
     return useQuery( {
         queryKey: [QueryKey.ZoneProperties],
         queryFn: fetchZoneProperties,
-
-        staleTime: Infinity,
+        staleTime,
     });
 };
 
@@ -541,11 +548,11 @@ export const useSegmentsQuery = () => {
 // As conditional hooks aren't allowed, this query needs a way to be disabled but referenced
 // for cases where a component might need the properties but only if the capability exists
 export const useMapSegmentationPropertiesQuery = (enabled?: boolean) => {
+    const staleTime = useCleaningPropertiesStaleTime();
     return useQuery({
         queryKey: [QueryKey.MapSegmentationProperties],
         queryFn: fetchMapSegmentationProperties,
-
-        staleTime: Infinity,
+        staleTime,
         enabled: enabled ?? true
     });
 };

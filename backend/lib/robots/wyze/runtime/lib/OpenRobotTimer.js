@@ -3,9 +3,7 @@
 const presets = ["high", "medium", "low"];
 const validId = id => typeof id === "string" && /^[0-9a-f]{32}$/u.test(id);
 const validTicket = ticket => typeof ticket === "string" && /^[0-9a-f]{16}$/u.test(ticket);
-const validRooms = rooms => Array.isArray(rooms) && rooms.length <= 50 &&
-    Array.from(rooms).every(id => Number.isInteger(id) && id >= 10 && id <= 59) &&
-    rooms.length === new Set(rooms).size;
+const {validRooms, validOptions} = require("./OpenRobotTargets");
 
 function decode(value) {
     if (!value || (value.ticket !== null && !validTicket(value.ticket)) ||
@@ -28,7 +26,10 @@ function decode(value) {
 }
 
 function validRequest(value) {
-    return !!value && Object.keys(value).length === 6 && validId(value.requestId) && validTicket(value.ticket) &&
+    return !!value && validId(value.requestId) && validTicket(value.ticket) &&
+        (Object.hasOwn(value, "options") ?
+            Object.keys(value).length === 7 && value.rooms?.length > 0 && validOptions(value.options, true) :
+            Object.keys(value).length === 6) &&
         typeof value.automatic === "boolean" && validRooms(value.rooms) && [null, 0, 1, 2].includes(value.fan) &&
         (validId(value.floorId) || (!value.automatic && !value.rooms.length && value.floorId === null));
 }
@@ -45,15 +46,19 @@ function selection(timer, current) {
         return {rooms: [], fan: fan};
     }
     if (type !== "segment_cleanup" || !Array.isArray(params?.segment_ids) || !params.segment_ids.length ||
-        params.segment_ids.length > 50 || !params.segment_ids.every(id => typeof id === "string" && /^[1-5][0-9]$/u.test(id)) ||
-        (params.iterations ?? 1) !== 1 || (params.custom_order ?? false) !== false) {
-        throw new Error("Select rooms for one pass in native order");
+        params.segment_ids.length > 50 || !params.segment_ids.every(id => typeof id === "string" && /^[1-5][0-9]$/u.test(id))) {
+        throw new Error("Select rooms for scheduled cleaning");
+    }
+    const options = {iterations: params.iterations ?? 1, customOrder: params.custom_order ?? false};
+    const extended = options.iterations !== 1 || options.customOrder !== false;
+    if (!validOptions(options, true) || (extended && !current.targets)) {
+        throw new Error("The current firmware does not support the selected passes or room order");
     }
     const rooms = params.segment_ids.map(Number);
     if (!validRooms(rooms) || !rooms.every(id => current.rooms.includes(id))) {
         throw new Error("Confirm the room layout by naming a room and saving the floor before scheduling");
     }
-    return {rooms: rooms, fan: fan};
+    return {rooms: rooms, fan: fan, ...(extended ? {options: options} : {})};
 }
 
 // Valetudo remains the only clock and timer store. The firmware atomically
@@ -88,7 +93,7 @@ class OpenRobotTimer {
         if (!status?.timer || !status.telemetryFresh || status.localizing || status.floors?.result === "pending") {
             throw new Error("Wait for the robot and its floor to be ready");
         }
-        return status.timer;
+        return {...status.timer, targets: status.targets};
     }
 
     prepare(timer, previous, floorId) {
@@ -117,7 +122,7 @@ class OpenRobotTimer {
             throw new Error("Timer needs an idle robot and its original saved floor");
         }
 
-        const {rooms, fan} = selection(timer, current);
+        const selected = selection(timer, current);
         if (automatic) {
             const now = this.#now();
             const minute = Math.floor(dueAt / 60000);
@@ -132,7 +137,7 @@ class OpenRobotTimer {
         this.#busy = true;
         try {
             const ack = await this.#submit("openRobotTimer", {
-                automatic: automatic, ticket: current.ticket, floorId: binding.floorId, rooms: rooms, fan: fan
+                automatic: automatic, ticket: current.ticket, floorId: binding.floorId, ...selected
             });
             if (ack?.result !== "started") {
                 throw new Error("Robot declined the timer. Check the floor, sensors and motion state.");

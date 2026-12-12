@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const {validOptions} = require("./runtime/lib/OpenRobotTargets");
 const {OpenRobotTimer} = require("./runtime/lib/OpenRobotTimer");
 const {spawn} = require("node:child_process");
 const ValetudoRobot = require("../../core/ValetudoRobot");
@@ -203,13 +204,26 @@ function nativeRoomId(segment) {
 }
 
 class WyzeMapSegmentation extends MapSegmentationCapability {
-    constructor(robot, submit) { super({robot}); this.submit = submit; }
-    getProperties() { return {iterationCount: {min: 1, max: 1}, customOrderSupport: false}; }
+    constructor(robot, submit, targets) {
+        super({robot});
+        this.submit = submit;
+        this.targets = targets;
+    }
+    getProperties() {
+        const support = this.targets();
+        return {iterationCount: {min: 1, max: support?.maxPasses ?? 1}, customOrderSupport: !!support};
+    }
     async executeSegmentAction(segments, options) {
-        if ((options?.iterations ?? 1) !== 1 || options?.customOrder) {
-            throw new TypeError("Wyze supports a single pass in native order");
+        const support = this.targets();
+        const passes = {iterations: options?.iterations ?? 1, customOrder: options?.customOrder ?? false};
+        if (!validOptions(passes, true, support?.maxPasses ?? 1) || (passes.customOrder && !support)) {
+            throw new TypeError("Unsupported Wyze room order or pass count");
         }
         const roomsId = Array.from(segments, nativeRoomId);
+        if (support) {
+            await this.submit("openRobotTargets", {options: passes, selection: {kind: "rooms", ids: roomsId}});
+            return;
+        }
         await this.submit("cleanRooms", {roomsId});
     }
 }
@@ -226,20 +240,32 @@ class WyzeGoTo extends GoToLocationCapability {
 }
 
 class WyzeZoneCleaning extends ZoneCleaningCapability {
-    constructor(robot, submit, getGrid) { super({robot}); this.submit = submit; this.getGrid = getGrid; }
-    getProperties() { return {zoneCount: {min: 1, max: 20}, iterationCount: {min: 1, max: 1}}; }
+    constructor(robot, submit, getGrid, targets) {
+        super({robot});
+        this.submit = submit;
+        this.getGrid = getGrid;
+        this.targets = targets;
+    }
+    getProperties() {
+        return {zoneCount: {min: 1, max: 20}, iterationCount: {min: 1, max: this.targets()?.maxPasses ?? 1}};
+    }
     async start(options) {
         const info = this.getGrid();
         if (!info?.grid) throw new Error("No active map grid available for zone cleaning");
         const transform = createMapTransform(info.grid, {flipY: true});
-        if ((options?.iterations ?? 1) !== 1) {
-            throw new TypeError("Wyze supports one pass per zone");
+        const support = this.targets();
+        const passes = {iterations: options?.iterations ?? 1, customOrder: false};
+        if (!validOptions(passes, false, support?.maxPasses ?? 1)) {
+            throw new TypeError("Unsupported Wyze zone pass count");
         }
         const zones = Array.isArray(options) ? options : options?.zones ?? [];
-        const areas = zones.map(zone => {
-            const pts = ["pA", "pB", "pC", "pD"].map(k => transform.toNative(zone.points[k]));
-            return {PointList: pts.map(p => ({PointX: p.x, PointY: p.y}))};
-        });
+        const lists = zones.map(zone => ["pA", "pB", "pC", "pD"].map(k => transform.toNative(zone.points[k])));
+        if (support) {
+            const areas = lists.map(pts => pts.map(p => [p.x, p.y]));
+            await this.submit("openRobotTargets", {options: passes, selection: {kind: "zones", areas}});
+            return;
+        }
+        const areas = lists.map(pts => ({PointList: pts.map(p => ({PointX: p.x, PointY: p.y}))}));
         await this.submit("cleanZones", {areas});
     }
 }
@@ -450,13 +476,14 @@ class WyzeValetudoRobot extends ValetudoRobot {
                 this.#submit("openRobotAudio", undefined) : playLocateCue();
             this.registerCapability(new WyzeLocate(this, play));
             this.registerCapability(new WyzeSpeakerTest(this, play));
-            this.registerCapability(new WyzeMapSegmentation(this, this.#submit));
+            const targets = () => this.#localRuntime ? this.#controller.openRobotSnapshot?.()?.targets : null;
+            this.registerCapability(new WyzeMapSegmentation(this, this.#submit, targets));
             if (this.#localRuntime) {
                 this.registerCapability(new WyzeGoTo(this, this.#submit));
                 this.registerCapability(new WyzeMapSnapshotCapability(this,
                     () => this.#controller.openRobotSnapshot?.(), this.#submit));
             }
-            this.registerCapability(new WyzeZoneCleaning(this, this.#submit, getGrid));
+            this.registerCapability(new WyzeZoneCleaning(this, this.#submit, getGrid, targets));
             this.registerCapability(new WyzeMapSegmentRename(this, this.#submit, getGrid));
             this.registerCapability(new WyzeMapSegmentEdit(this, this.#submit, getGrid));
             this.registerCapability(new WyzeCombinedVirtualRestrictions(this, this.#submit, getGrid));

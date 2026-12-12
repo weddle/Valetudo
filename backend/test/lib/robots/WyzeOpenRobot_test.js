@@ -30,6 +30,12 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
     const id = "a".repeat(32);
+    const support = {maxPasses: 3, result: "idle", requestId: null, job: null};
+    assert.deepEqual(decode({backend: "simulated", targets: support}).targets, support);
+    assert.equal(decode({backend: "compatibility", targets: support}).targets, undefined);
+    for (const bad of [{maxPasses: 4}, {result: "started"}, {job: {}}, {requestId: id}]) {
+        assert.equal(decode({backend: "simulated", targets: {...support, ...bad}}).targets, undefined);
+    }
     const audio = {requestId: id, result: "simulated"};
     assert.deepEqual(decode({backend: "simulated", audio: audio}).audio, audio);
     assert.equal(decode({backend: "serial", audio: audio}).audio, undefined);
@@ -255,6 +261,11 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     await until(() => status()?.version === 1, "missing Open Robot report");
     assert.equal(status().armed, false);
     assert.equal(robot.capabilities.GoToLocationCapability, undefined);
+    assert.deepEqual(robot.capabilities.MapSegmentationCapability.getProperties(),
+        {iterationCount: {min: 1, max: 1}, customOrderSupport: false});
+    assert.equal(robot.capabilities.ZoneCleaningCapability.getProperties().iterationCount.max, 1);
+    await assert.rejects(robot.capabilities.MapSegmentationCapability.executeSegmentAction([{id: "10"}],
+        {customOrder: true}), TypeError);
     assert.equal(robot.capabilities.MapSnapshotCapability, undefined);
     assert.equal(status().telemetryFresh, false);
     assert.equal(status().usageMinutes.main_brush, 61);
@@ -927,7 +938,9 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     const policy = robot.getTimerPolicy();
     const shown = policy.properties().openRobot;
     assert.ok(shown.rooms.includes(Number(split.segmentId)));
-    const timed = {enabled: true, action: {type: "segment_cleanup", params: {segment_ids: [split.segmentId]}}};
+    const timed = {enabled: true, action: {type: "segment_cleanup", params: {
+        segment_ids: [split.segmentId, room.id], iterations: 2, custom_order: true
+    }}};
     timed.metaData = policy.prepare(timed, undefined, shown.floorId);
     await edit.joinSegments(room, {id: split.segmentId});
     await until(() => segments().length === 1, "missing merge");
@@ -943,6 +956,7 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     await until(() => status()?.timer?.ticket, "timer not ready");
     await policy.execute(timed, Date.now());
     await mode(25);
+    assert.deepEqual(status().targets.job, {ordered: true, current: 1, total: 2, room: Number(split.segmentId)});
     await basic.stop();
     await mode(0);
     await caps.MapSegmentationCapability.executeSegmentAction([{id: split.segmentId}]);
@@ -984,6 +998,143 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     assert.equal(status().mission.waypointsTotal, 0);
     await basic.stop();
     await until(() => status()?.idle && !status().routeFault, "route fault survived stop");
+});
+
+test("ordered selections and timers require firmware support and a complete bounded request", async () => {
+    const targets = require("../../../lib/robots/wyze/runtime/lib/OpenRobotTargets");
+    const timer = require("../../../lib/robots/wyze/runtime/lib/OpenRobotTimer");
+    const id = "a".repeat(32);
+    const common = {requestId: id, ticket: "b".repeat(16), floorId: id};
+    const request = {...common, bounds: [0, 0, 5, 5], selection: {kind: "rooms", ids: [17, 10]},
+        options: {iterations: 2, customOrder: true}};
+    assert.ok(targets.validRequest(request));
+    for (const bad of [{selection: {kind: "rooms", ids: [10, 10]}}, {selection: {kind: "rooms", ids: []}},
+        {bounds: [1, 2, 3]}, {ticket: ""}, {floorId: undefined}, {options: {iterations: 4, customOrder: true}},
+        {options: {iterations: 2, customOrder: 1}}, {unexpected: true}]) {
+        assert.equal(targets.validRequest({...request, ...bad}), false);
+    }
+    const area = [[1, 1], [2, 1], [2, 2], [1, 2]];
+    const zones = {...request, selection: {kind: "zones", areas: [area]}};
+    assert.equal(targets.validRequest(zones), false);
+    zones.options.customOrder = false;
+    assert.ok(targets.validRequest(zones));
+    assert.equal(targets.validRequest({...zones, bounds: [0, 0, 1, 1]}), false);
+    assert.equal(targets.validRequest({...zones, selection: {kind: "zones", areas: Array(21).fill(area)}}), false);
+
+    const old = {telemetryFresh: true, timer: {...common, slot: 1, rooms: [10, 17]}};
+    const sent = [];
+    const policy = new timer.OpenRobotTimer(() => old, async (op, params) => {
+        sent.push(params);
+        return {result: "started"};
+    });
+    const plan = {enabled: true, action: {type: "segment_cleanup", params: {segment_ids: ["17", "10"]}}};
+    plan.metaData = policy.prepare(plan, undefined, id);
+    await policy.execute(plan);
+    assert.deepEqual(sent, [{automatic: false, ticket: common.ticket, floorId: id, rooms: [17, 10], fan: null}]);
+    plan.action.params.iterations = 2;
+    assert.throws(() => policy.prepare(plan, undefined, id), /firmware/);
+    await assert.rejects(policy.execute(plan), /firmware/);
+    assert.equal(sent.length, 1);
+});
+
+test("two native zone passes share one history entry on a 5 cm map", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 40000
+}, async t => {
+    const {basic, robot, controller, status, until, chassis, mode} = await startPair(t, true, true, true);
+    controller.mapDetail = "5 cm";
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 5, "missing 5 cm map");
+    await basic.stop();
+    await until(() => status()?.idle && status().timer?.ticket, "no idle ticket");
+    const grid = controller.activeDisplayGrid(true).grid;
+    const point = (x, y) => ({x: Math.round(x - grid.minX * 100), y: grid.heightCm - 1 - Math.round(y - grid.minY * 100)});
+    const zone = {points: {pA: point(-11, 2), pB: point(40, 2), pC: point(40, 21), pD: point(-11, 21)}};
+    await robot.capabilities.ZoneCleaningCapability.start({zones: [zone], iterations: 2});
+    await mode(7);
+    assert.equal(status().targets.job.current, 1);
+    const waitForPass = async current => {
+        for (let n = 0; n < 300; n++) {
+            const report = status();
+            assert.equal(report.mission.paused, false, JSON.stringify(report));
+            if ((report.targets.job?.current ?? null) === current) {
+                return report;
+            }
+            await delay(60);
+        }
+        assert.fail("Targeted pass stalled " + JSON.stringify(status()));
+    };
+    const second = await waitForPass(2);
+    assert.ok(second.mission.cleanedCm2 > 0);
+    const firstWrites = chassis().poweredToolWrites;
+    assert.ok(firstWrites > 0);
+    await basic.pause();
+    await mode(9);
+    assert.equal(status().targets.job.current, 2);
+    await basic.start();
+    await mode(7);
+    const done = await waitForPass(null);
+    assert.equal(done.mission.kind, "return");
+    const [run] = done.statistics.recent;
+    assert.equal(done.statistics.recent.length, 1);
+    assert.equal(run.outcome, "covered");
+    assert.equal(run.kind, "zones");
+    assert.ok(run.areaCm2 >= second.mission.cleanedCm2 && run.areaCm2 < 1200);
+    assert.ok(chassis().poweredToolWrites > firstWrites);
+    await basic.stop();
+    await mode(0);
+});
+
+test("native targeted cleaning binds room order, zone passes and cancellation to the active map", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 30000
+}, async t => {
+    const {basic, robot, mode, status, until, chassis} = await startPair(t, false, true, true);
+    const caps = robot.capabilities;
+    const rooms = caps.MapSegmentationCapability;
+    const zones = caps.ZoneCleaningCapability;
+    await caps.MappingPassCapability.startMapping();
+    await mode(45);
+    await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 2.5, "no map");
+    await basic.stop();
+    await mode(0);
+    const [room] = await rooms.getSegments();
+    await caps.MapSegmentEditCapability.splitSegment(room, {x: 225, y: 5}, {x: 225, y: 350});
+    await until(() => robot.state.map.layers.filter(l => l.type === "segment").length === 2, "no split");
+    const selected = (await rooms.getSegments()).reverse();
+    const options = {iterations: 3, customOrder: true};
+    await assert.rejects(rooms.executeSegmentAction(selected, {...options, iterations: 4}), TypeError);
+    await assert.rejects(rooms.executeSegmentAction([room, room], options), TypeError);
+    const before = chassis().motionCount;
+    await assert.rejects(rooms.executeSegmentAction([room, {id: "59"}], options), /refused: map/);
+    assert.equal(chassis().motionCount, before);
+    const ready = () => until(() => status()?.idle && status().timer?.ticket, "missing idle ticket");
+    await ready();
+    await rooms.executeSegmentAction(selected, options);
+    await mode(25);
+    const first = {current: 1, total: 3, ordered: true, room: Number(selected[0].id)};
+    assert.deepEqual(status().targets.job, first);
+    await basic.pause();
+    await mode(27);
+    assert.deepEqual(status().targets.job, first);
+    await assert.rejects(rooms.executeSegmentAction(selected.slice(1)), /idle robot/);
+    await basic.start();
+    await mode(25);
+    assert.deepEqual(status().targets.job, first);
+    await basic.stop();
+    await ready();
+    assert.equal(status().targets.job, null);
+
+    const zone = {points: {pA: {x: 215, y: 125}, pB: {x: 360, y: 125},
+        pC: {x: 360, y: 240}, pD: {x: 215, y: 240}}};
+    await zones.start({zones: [zone], iterations: 2});
+    await mode(7);
+    await until(() => status().mission.cleanedCm2 > 0, "no zone pass");
+    assert.deepEqual(status().targets.job, {current: 1, total: 2, ordered: false, room: null});
+    await caps.CombinedVirtualRestrictionsCapability.setVirtualRestrictions({restrictedZones: [zone], virtualWalls: []});
+    await ready();
+    assert.equal(status().targets.job, null);
+    await assert.rejects(zones.start({zones: [zone], iterations: 2}), /refused: map/);
+    assert.equal(status().idle, true);
+    assert.deepEqual(chassis().tools, [0, 0, 0]);
 });
 
 test("production Wyze factory and HTTP routes control a private simulated pair", {
@@ -1077,6 +1228,10 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     assert.deepEqual(first.floors.slots, {});
     const caps = "robot/capabilities/";
     const snapshots = caps + "MapSnapshotCapability";
+    assert.equal(first.targets.maxPasses, 3);
+    assert.deepEqual(await api(caps + "MapSegmentationCapability/properties"),
+        {iterationCount: {min: 1, max: 3}, customOrderSupport: true});
+    assert.deepEqual((await api(caps + "ZoneCleaningCapability/properties")).iterationCount, {min: 1, max: 3});
     assert.ok(capabilities.includes("MapSnapshotCapability"));
     assert.deepEqual(await api(snapshots), []);
     const basic = action => api(caps + "BasicControlCapability", {action: action});

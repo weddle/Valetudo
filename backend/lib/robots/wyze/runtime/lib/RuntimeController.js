@@ -17,7 +17,8 @@ const { MAX_COMPRESSED_MAP_BYTES } = require('./ObservationStore');
 const OpenRobot = require('./OpenRobotStatus');
 const Timer = require('./OpenRobotTimer');
 const Navigation = require('./OpenRobotNavigation');
-const tripOperations = ['openRobotGoTo', 'openRobotResumeGoTo', 'openRobotSpot', 'openRobotResumeSpot'];
+const Targets = require('./OpenRobotTargets');
+const tripOperations = ['openRobotTargets', 'openRobotGoTo', 'openRobotResumeGoTo', 'openRobotSpot', 'openRobotResumeSpot'];
 
 const APP_ALIVE = Object.freeze({ cmd: 'app_alive' });
 const GET_STATUS = Object.freeze({ cmd: 'get_status' });
@@ -346,6 +347,22 @@ class RuntimeController extends EventEmitter {
                 message = {cmd: 'open_robot_locate', request: {requestId: randomUUID().replace(/-/g, '')}};
                 break;
             }
+            case 'openRobotTargets': {
+                nativeWrite = true;
+                this.#checkMotion(false);
+                const current = this.openRobotSnapshot();
+                const grid = this.activeDisplayGrid(true)?.grid;
+                if (!current?.targets || !current.timer?.ticket || !current.idle || !grid ||
+                    current.floors?.result === 'pending') {
+                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Targeted cleaning requires an idle robot and a current map');
+                }
+                const request = {requestId: randomUUID().replace(/-/g, ''), ticket: current.timer.ticket,
+                    floorId: current.timer.floorId, bounds: [grid.minX, grid.minY, grid.maxX, grid.maxY],
+                    selection: params?.selection, options: params?.options};
+                if (!Targets.validRequest(request)) throw new TypeError('Invalid cleaning selection');
+                message = {cmd: 'open_robot_targets', request};
+                break;
+            }
             case 'openRobotSpot':
             case 'openRobotResumeSpot': {
                 nativeWrite = true;
@@ -398,7 +415,7 @@ class RuntimeController extends EventEmitter {
                     throw failure('ERR_RUNTIME_BUSY', 'Timer or floor operation pending');
                 }
                 const request = {...params, requestId: randomUUID().replace(/-/g, '')};
-                if (!Timer.validRequest(request)) throw new TypeError('Invalid timer request');
+                if ((request.options && !current.targets) || !Timer.validRequest(request)) throw new TypeError('Invalid timer request');
                 message = {cmd: 'open_robot_timer', request};
                 break;
             }
@@ -466,6 +483,12 @@ class RuntimeController extends EventEmitter {
             ((tripOperations.includes(operation) || ['openRobotFloor', 'openRobotTimer', 'mappingPass', 'cleanRooms',
                 'cleanZones'].includes(operation)) && tripOperations.some(k => s.waiters.has(k)))) {
             throw failure('ERR_RUNTIME_BUSY', 'A navigation or floor request is pending');
+        }
+        if (operation === 'openRobotTargets') {
+            if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
+            const ack = await this.#read(s, message, operation, 4500);
+            if (ack.result !== 'started') throw failure('ERR_RUNTIME_NAVIGATION', 'Targeted cleaning refused: ' + ack.result);
+            return ack;
         }
         if (operation === 'openRobotSpot' || operation === 'openRobotResumeSpot') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
@@ -803,6 +826,10 @@ class RuntimeController extends EventEmitter {
             const report = OpenRobot.decode(frame.payload);
             // A stale connection must never fall back to generic timer starts.
             if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
+            const targets = s.waiters.get('openRobotTargets');
+            if (targets && report?.targets?.requestId === targets.requestId) {
+                targets.observation.resolve(report.targets);
+            }
             const spot = s.waiters.get('openRobotSpot') ?? s.waiters.get('openRobotResumeSpot');
             if (spot && report?.spot?.requestId === spot.requestId) {
                 spot.observation.resolve(report.spot);

@@ -1,6 +1,7 @@
 "use strict";
 
 const Navigation = require("./OpenRobotNavigation");
+const Targets = require("./OpenRobotTargets");
 const Timer = require("./OpenRobotTimer");
 const {decodeUtf8} = require("./StrictUtf8");
 const SELECTOR = 0x4f520001;
@@ -213,6 +214,7 @@ function decode(payload) {
     const audio = native && audioStatus(r.audio, r.backend);
     const navigation = native && Navigation.decode(r.navigation);
     const spot = native && Navigation.decodeSpot(r.spot);
+    const targets = native && Targets.decode(r.targets);
     const timer = native && Timer.decode(r.timer);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
@@ -233,6 +235,8 @@ function decode(payload) {
         ...(mapping ? {exploration: mapping} : {}),
         ...(navigation ? {navigation: navigation} : {}),
         ...(spot && (job?.kind === "spot") === !!spot.center ? {spot: spot} : {}),
+        ...(targets && (!targets.job || (r.idle === false && (job?.kind === "rooms" ||
+            (job?.kind === "zones" && !targets.job.ordered)))) ? {targets: targets} : {}),
         ...(timer ? {timer: timer} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
