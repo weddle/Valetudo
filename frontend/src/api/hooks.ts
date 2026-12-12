@@ -513,7 +513,7 @@ export const useZonePropertiesQuery = () => {
     return useQuery( {
         queryKey: [QueryKey.ZoneProperties],
         queryFn: fetchZoneProperties,
-        staleTime,
+        staleTime: staleTime,
     });
 };
 
@@ -552,7 +552,7 @@ export const useMapSegmentationPropertiesQuery = (enabled?: boolean) => {
     return useQuery({
         queryKey: [QueryKey.MapSegmentationProperties],
         queryFn: fetchMapSegmentationProperties,
-        staleTime,
+        staleTime: staleTime,
         enabled: enabled ?? true
     });
 };

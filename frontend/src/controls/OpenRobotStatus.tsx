@@ -203,7 +203,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
             {job && <Typography variant="body2">
                 {missionNames[job.kind]}{job.paused && " · Paused"}
                 {data.targets?.job && ` · Pass ${data.targets.job.current} of ${data.targets.job.total}`}
-                {data.targets?.job?.room != null && ` · Room ${data.targets.job.room}`}
+                {data.targets?.job && data.targets.job.room !== null && ` · Room ${data.targets.job.room}`}
                 {job.waypointsTotal > 0 && ["clean", "zones", "rooms", "spot"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
             </Typography>}
