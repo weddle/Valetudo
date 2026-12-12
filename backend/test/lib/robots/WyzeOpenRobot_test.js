@@ -730,11 +730,20 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     owner.robot = robot;
     await robot.startup();
 
-    // Keep the production middleware and routers. Pass listen options in
-    // memory so this test never opens the UI on a network interface.
-    config.get("webserver").port = {host: "127.0.0.1", port: 0};
+    config.get("webserver").port = 0;
     owner.scheduler = new Scheduler({...options, robot: robot, ntpClient: {}});
-    const server = new WebServer({...options, robot: robot, scheduler: owner.scheduler});
+    const previousBind = process.env.VALETUDO_BIND_LOCALHOST;
+    let server;
+    try {
+        process.env.VALETUDO_BIND_LOCALHOST = "1";
+        server = new WebServer({...options, robot: robot, scheduler: owner.scheduler});
+    } finally {
+        if (previousBind === undefined) {
+            delete process.env.VALETUDO_BIND_LOCALHOST;
+        } else {
+            process.env.VALETUDO_BIND_LOCALHOST = previousBind;
+        }
+    }
     owner.webserver = server;
     await once(server.webserver, "listening");
     const address = server.webserver.address();
@@ -765,6 +774,8 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     };
     assert.equal((await api("robot")).implementation, model);
     const capabilities = await api("robot/capabilities");
+    assert.ok(!capabilities.includes("WifiScanCapability"));
+    assert.ok(!capabilities.includes("WifiConfigurationCapability"));
     for (const name of ["BasicControl", "FanSpeedControl", "MappingPass", "MapSegmentation", "ZoneCleaning",
         "CombinedVirtualRestrictions", "DoNotDisturb", "Locate", "SpeakerTest", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
         assert.ok(capabilities.includes(name + "Capability"), "missing " + name);

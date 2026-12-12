@@ -1,4 +1,5 @@
 const fs = require('fs');
+const {execFileSync} = require('node:child_process');
 const path = require("path");
 
 
@@ -24,11 +25,10 @@ function GET_COMMIT_ID() {
 
     try {
         const rootDirectory = path.resolve(__dirname, "..");
-        commitId = fs.readFileSync(rootDirectory + "/.git/HEAD", {"encoding": "utf-8"}).trim();
-
-        if (commitId.match(/^ref: refs\/heads\/master$/) !== null) {
-            commitId = fs.readFileSync(rootDirectory + "/.git/refs/heads/master", {"encoding": "utf-8"}).trim();
-        }
+        // Resolve feature branches, packed refs, worktrees and detached builds.
+        commitId = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+            cwd: rootDirectory, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"]
+        }).trim();
     } catch (e) {
         //intentional
     }

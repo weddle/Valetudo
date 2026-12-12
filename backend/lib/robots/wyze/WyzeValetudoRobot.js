@@ -462,8 +462,11 @@ class WyzeValetudoRobot extends ValetudoRobot {
                     })
                 ]
             }));
-            this.registerCapability(new LinuxWifiScanCapability({robot: this, networkInterface: "wlan0"}));
-            this.registerCapability(new WyzeWifiConfigurationCapability({robot: this, networkInterface: "wlan0", testRollback: !wifiPersist, testRollbackSeconds: 90}));
+            // A workstation running the native simulator must not configure its own radio.
+            if (!this.#localRuntime || config.get("embedded") === true) {
+                this.registerCapability(new LinuxWifiScanCapability({robot: this, networkInterface: "wlan0"}));
+                this.registerCapability(new WyzeWifiConfigurationCapability({robot: this, networkInterface: "wlan0", testRollback: !wifiPersist, testRollbackSeconds: 90}));
+            }
         }
         // Upstream DEFAULT_MAP contains illustrative geometry; it is not this robot's map.
         this.state.map = this.#unknownMap;

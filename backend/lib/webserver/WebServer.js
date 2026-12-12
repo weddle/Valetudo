@@ -7,6 +7,7 @@ const path = require("path");
 const swaggerUi = require("swagger-ui-express");
 const swaggerValidation = require("openapi-validator-middleware");
 
+const env = require("../res/env");
 const Logger = require("../Logger");
 
 const notFoundPages = require("./res/404");
@@ -172,8 +173,10 @@ class WebServer {
             res.status(404).send(Tools.GET_RANDOM_ARRAY_ELEMENT(Object.values(notFoundPages)));
         });
 
-        server.listen(this.port, function() {
-            Logger.info("Webserver running on port", self.port);
+        const localOnly = process.env[env.BindLocalhost] === "1";
+        server.listen(localOnly ? {host: "127.0.0.1", port: this.port} : this.port, function() {
+            const address = server.address();
+            Logger.info("Webserver running on port", address && typeof address === "object" ? address.port : self.port);
         });
 
         this.webserver = server;

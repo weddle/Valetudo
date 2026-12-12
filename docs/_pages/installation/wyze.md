@@ -81,3 +81,9 @@ rm -f /etc/init.d/valetudo /etc/valetudo/start
 rm -f /overlay/usr/sbin/wyzeIOTserver
 sync && reboot
 ```
+
+### Isolated Open Robot checks
+
+Set `VALETUDO_BIND_LOCALHOST=1` before starting Valetudo to restrict HTTP to 127.0.0.1. This setting applies to the listener only. Configure MQTT, NTP, advertisements and the updater separately. A non-embedded instance using the Open Robot socket (`.../wyze.sock`) omits Wi-Fi scan and configuration controls so they cannot operate on the development computer. Local Locate and Speaker Test requests go through the robot's quiet-hours policy. Simulated completion produces no sound.
+
+See [ARMv7 validation](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/15-arm-validation.md) for the isolated packaging test. The stock installation steps above use the legacy socket and do not launch the native pair.
