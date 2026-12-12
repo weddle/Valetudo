@@ -136,6 +136,17 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         localization: {seed: "dock", dockObserved: true, matched: 1, required: 3}};
     assert.deepEqual(decode(hint).localization, hint.localization);
     assert.deepEqual(decode(hint).floors.dockSlots, [1]);
+    const space = {availableBytes: 100, maxArchiveBytes: 12000, sizes: {1: 500}, unreadable: [2]};
+    const storage = (fields, backend = "simulated") => decode({...hint, backend: backend, floors: {
+        ...saved, space: {...space, ...fields}
+    }}).floors.space;
+    assert.deepEqual(storage({}), space);
+    assert.equal(storage({availableBytes: null}).availableBytes, null);
+    assert.equal(storage({}, "compatibility"), undefined);
+    for (const fields of [{availableBytes: -1}, {sizes: {2: 1}}, {sizes: {}}, {sizes: {1: 12001}},
+        {maxArchiveBytes: 0}, {unreadable: [1]}, {unreadable: [2, 2]}, {unreadable: ["2"]}]) {
+        assert.equal(storage(fields), undefined);
+    }
     for (const invalid of [[1, 1], [2], ["1"], null]) {
         assert.equal(decode({...hint, floors: {...saved, dockSlots: invalid}}).floors.dockSlots, undefined);
     }
@@ -1027,6 +1038,8 @@ test("All five named floors retain native feedback and history on the matching W
         const name = slot + '"'.repeat(127);
         const saved = await controller.submit("openRobotFloor", {action: "save", slot, name});
         assert.equal(saved.slots[slot], name);
+        assert.ok(saved.space.sizes[slot] > 0 && saved.space.availableBytes > 0);
+        assert.deepEqual(saved.space.unreadable, []);
     }
     assert.equal((await robot.capabilities.MapSnapshotCapability.getSnapshots()).length, 5);
     const report = status();

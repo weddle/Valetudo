@@ -10,6 +10,12 @@ export interface FloorCatalog {
     slots: Record<number, string>;
     revisions?: Record<number, string>;
     dockSlots?: number[];
+    space?: {
+        availableBytes: number | null;
+        maxArchiveBytes: number;
+        sizes: Record<number, number>;
+        unreadable: number[];
+    };
     startup?: {slot: number | null; failed: boolean};
     result: "idle" | "ok" | "busy" | "storage" | "invalid" | "unavailable" | "pending";
 }
@@ -53,6 +59,13 @@ const CarpetRooms = ({rooms, selected, onChange}: {
     </Stack>;
 };
 
+function size(bytes: number) {
+    if (bytes > 0 && bytes < 1024) {
+        return "<1 KiB";
+    }
+    return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1048576).toFixed(1)} MiB`;
+}
+
 const OpenRobotFloors = ({catalog, active, carpet, idle, localizing, scans, recoveryBlocked}: Props): React.ReactElement => {
     const client = useQueryClient();
     const [slot, setSlot] = React.useState(1);
@@ -64,6 +77,8 @@ const OpenRobotFloors = ({catalog, active, carpet, idle, localizing, scans, reco
     const hasStartup = !!(startup?.slot || startup?.failed);
     const protectedSlot = hasStartup && (!startup?.slot || startup.slot === slot);
     const existing = catalog.slots[slot];
+    const space = catalog.space;
+    const unreadable = space?.unreadable.includes(slot);
     const selected = catalog.revisions && (existing ? catalog.revisions[slot] : "empty");
     const guarded = (op: Action) => ["save", "restore", "rename", "delete"].includes(op);
     const changed = action && guarded(action) && revision !== selected;
@@ -92,7 +107,7 @@ const OpenRobotFloors = ({catalog, active, carpet, idle, localizing, scans, reco
             return true;
         }
         switch (op) {
-            case "save": return protectedSlot || !idle || localizing || scans === 0;
+            case "save": return !!unreadable || protectedSlot || !idle || localizing || scans === 0;
             case "delete": return protectedSlot || !existing;
             case "pin": return !startup || hasStartup || !idle || localizing || !existing ||
                 active?.slot !== slot || !active?.floorId || (action === "pin" && revision !== active.floorId);
@@ -128,9 +143,20 @@ const OpenRobotFloors = ({catalog, active, carpet, idle, localizing, scans, reco
                     request.reset();
                 }}>
                 {[1, 2, 3, 4, 5].map(id => (
-                    <MenuItem key={id} value={id}>{id} · {catalog.slots[id] ?? "Empty"}</MenuItem>
+                    <MenuItem key={id} value={id}>{id} · {catalog.slots[id] ?? (space?.unreadable.includes(id) ? "Unreadable" : "Empty")}</MenuItem>
                 ))}
             </TextField>
+            {space && <Typography variant="body2">
+                {space.sizes[slot] && `Saved map · ${size(space.sizes[slot])} · `}
+                {space.availableBytes === null ? "Free space unavailable" : `${size(space.availableBytes)} free for maps`}
+            </Typography>}
+            {unreadable && <Alert severity="error">
+                This slot contains an unreadable file. Keep it for recovery and use a different slot.
+            </Alert>}
+            {space && space.availableBytes !== null && space.availableBytes < space.maxArchiveBytes &&
+                <Alert severity="warning">
+                    Low space for maps. A new save needs room for a temporary copy of up to {size(space.maxArchiveBytes)}.
+                </Alert>}
             {startup && <Typography variant="body2">
                 {startup.slot ? `Startup floor · Slot ${startup.slot}` : "Startup floor · None"}
                 {active?.slot && !localizing && ` · Active save in slot ${active.slot}`}

@@ -78,6 +78,26 @@ function validRequest(request) {
     return Object.keys(request).length === (named ? 4 : 3) + Number(guarded) && (!named || validName(request.name));
 }
 
+function mapSpace(value, slots) {
+    if (!Number.isInteger(value?.maxArchiveBytes) || value.maxArchiveBytes < 12 || value.maxArchiveBytes > 16 * 1024 * 1024 ||
+        !(value.availableBytes === null || Number.isSafeInteger(value.availableBytes) && value.availableBytes >= 0) ||
+        !value.sizes || typeof value.sizes !== "object" || Array.isArray(value.sizes) ||
+        Object.keys(value.sizes).length !== Object.keys(slots).length ||
+        !Object.entries(value.sizes).every(([slot, bytes]) => Object.hasOwn(slots, slot) && Number.isInteger(bytes) &&
+            bytes >= 12 && bytes <= value.maxArchiveBytes) ||
+        !Array.isArray(value.unreadable) || value.unreadable.length > 5 ||
+        new Set(value.unreadable).size !== value.unreadable.length ||
+        !value.unreadable.every(id => Number.isInteger(id) && id >= 1 && id <= 5 && !Object.hasOwn(slots, id))) {
+        return null;
+    }
+    return Object.freeze({
+        availableBytes: value.availableBytes,
+        maxArchiveBytes: value.maxArchiveBytes,
+        sizes: Object.freeze(value.sizes),
+        unreadable: Object.freeze(value.unreadable)
+    });
+}
+
 function catalog(floors, native) {
     if (!floors?.slots || typeof floors.slots !== "object" || Array.isArray(floors.slots) ||
         !Object.entries(floors.slots).every(([id, name]) => /^[1-5]$/u.test(id) && validName(name)) ||
@@ -90,10 +110,12 @@ function catalog(floors, native) {
     const dockSlots = revisions && Array.isArray(floors.dockSlots) && floors.dockSlots.length <= 5 &&
         new Set(floors.dockSlots).size === floors.dockSlots.length &&
         floors.dockSlots.every(slot => Number.isInteger(slot) && Object.hasOwn(floors.revisions, slot));
+    const space = native && mapSpace(floors.space, floors.slots);
     const choice = floors.startup;
     const startup = native && choice && typeof choice.failed === "boolean" &&
         (choice.slot === null || (Number.isInteger(choice.slot) && choice.slot >= 1 && choice.slot <= 5));
     return Object.freeze({
+        ...(space ? {space: space} : {}),
         ...(startup ? {startup: Object.freeze({slot: choice.slot, failed: choice.failed})} : {}),
         ...(revisions ? {revisions: Object.freeze(floors.revisions)} : {}),
         ...(dockSlots ? {dockSlots: Object.freeze(floors.dockSlots)} : {}),
