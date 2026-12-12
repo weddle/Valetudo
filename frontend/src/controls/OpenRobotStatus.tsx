@@ -18,6 +18,16 @@ const wheelWarnings = {
     discontinuity: "Wheel counter jumped · Robot position is uncertain"
 };
 
+const routeWarnings = {
+    empty: "No cleaning route · Check the mapped floor and selected area",
+    timeout: "The robot took too long to reach its next waypoint",
+    stalled: "No progress along the route · Check for obstructions",
+    targetBlocked: "The next waypoint is blocked · Check the map and restrictions",
+    noPath: "No safe route found · Check for blocked passages",
+    detourBlocked: "The robot cannot reach the planned detour safely",
+    frontBlocked: "Insufficient clearance ahead · Check the path and front sensor"
+};
+
 const dockStages = {
     depart: "Leaving dock", blocked: "Departure blocked",
     idle: "Idle", transit: "Navigating to dock", align: "Searching for dock signal",
@@ -31,6 +41,7 @@ type Report = null | {stale: true} | {
     dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
     dustbinInstalled?: boolean;
     wheelFault?: keyof typeof wheelWarnings;
+    routeFault?: keyof typeof routeWarnings;
     currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
     settings?: {
@@ -107,13 +118,14 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
         data.wheelFault && wheelWarnings[data.wheelFault],
+        data.routeFault && routeWarnings[data.routeFault],
         data.recoveryRequired && "Motion blocked · Reload a saved floor or start a blank map",
         !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
         dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
         dock?.stage === "blocked" && "Check the dock contacts and space behind the robot before retrying",
-        data.motionFault && !data.wheelFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
+        data.motionFault && !data.wheelFault && !data.routeFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
         !data.frontFresh && !data.idle && "Front scan unavailable"
     ].filter(Boolean);

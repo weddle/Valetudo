@@ -67,6 +67,13 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     const mission = {kind: "clean", paused: false, toolSeconds: 70, cleanedCm2: 12345,
         waypointsDone: 3, waypointsTotal: 7};
     assert.deepEqual(decode({idle: false, mission: {...mission, extra: 0}}).mission, mission);
+    const blocked = {backend: "simulated", idle: false, mission: {...mission, paused: true},
+        motionFault: true, routeFault: "noPath"};
+    assert.equal(decode(blocked).routeFault, "noPath");
+    for (const fields of [{backend: "compatibility"}, {idle: true}, {motionFault: false},
+        {mission: mission}, {routeFault: "unknown"}]) {
+        assert.equal(decode({...blocked, ...fields}).routeFault, undefined);
+    }
     for (const bad of [{kind: "bad"}, {paused: 1}, {cleanedCm2: -1}, {waypointsDone: 8}]) {
         assert.equal(decode({idle: false, mission: {...mission, ...bad}}).mission, undefined);
     }
@@ -606,6 +613,18 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     assert.equal(status().mission.waypointsTotal, total);
     await basic.stop();
     await mode(0);
+
+    // A zone entirely inside a restriction must never become a whole-house run.
+    await restrictions.setVirtualRestrictions({restrictedZones: [polygon], virtualWalls: []});
+    await until(() => points("no_go_area"), "missing no-go area");
+    await caps.ZoneCleaningCapability.start({zones: [polygon]});
+    await until(() => status()?.routeFault === "empty", "missing empty plan diagnostic");
+    assert.equal(status().mission.kind, "zones");
+    assert.equal(status().mission.paused, true);
+    assert.equal(status().mission.toolSeconds, 0);
+    assert.equal(status().mission.waypointsTotal, 0);
+    await basic.stop();
+    await until(() => status()?.idle && !status().routeFault, "route fault survived stop");
 });
 
 test("production Wyze factory and HTTP routes control a private simulated pair", {

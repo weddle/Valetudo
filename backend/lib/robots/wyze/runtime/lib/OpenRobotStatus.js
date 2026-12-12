@@ -178,6 +178,8 @@ function decode(payload) {
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
     const wheelFault = native && ["left", "right", "both", "discontinuity"].includes(r.wheelFault);
+    const routeFault = native && r.motionFault && job?.paused && r.idle === false && job.kind !== "explore" &&
+        ["empty", "timeout", "stalled", "targetBlocked", "noPath", "detourBlocked", "frontBlocked"].includes(r.routeFault);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,
@@ -189,6 +191,7 @@ function decode(payload) {
         ...(timer ? {timer: timer} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
+        ...(routeFault ? {routeFault: r.routeFault} : {}),
         ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
         ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
