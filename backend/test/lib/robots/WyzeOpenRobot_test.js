@@ -136,6 +136,14 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         localization: {seed: "dock", dockObserved: true, matched: 1, required: 3}};
     assert.deepEqual(decode(hint).localization, hint.localization);
     assert.deepEqual(decode(hint).floors.dockSlots, [1]);
+    const event = {count: 2, ageMs: 900};
+    const samples = {bumper: [event, null], drop: [null, null], cliff: [null, null, null, null]};
+    const contacts = (value, backend = "simulated") => decode({backend: backend, contactHistory: value}).contactHistory;
+    assert.deepEqual(contacts(samples), samples);
+    assert.equal(contacts(samples, "compatibility"), undefined);
+    for (const bumper of [[], [event], [{count: 0, ageMs: 0}, null], [{count: 1, ageMs: -1}, null], [false, null]]) {
+        assert.equal(contacts({...samples, bumper: bumper}), undefined);
+    }
     const space = {availableBytes: 100, maxArchiveBytes: 12000, sizes: {1: 500}, unreadable: [2]};
     const storage = (fields, backend = "simulated") => decode({...hint, backend: backend, floors: {
         ...saved, space: {...space, ...fields}
@@ -774,6 +782,14 @@ test("native chassis inputs show each side, suppress disarmed key starts and exp
     event("clear");
     await until(() => inputs()?.cliff[3] === false, "no fresh sample");
     assert.deepEqual(inputs(), empty);
+    const history = status().contactHistory;
+    assert.equal(history.bumper.length, 2);
+    assert.equal(history.drop.length, 2);
+    assert.equal(history.cliff.length, 4);
+    for (const channel of [...history.bumper, ...history.drop, ...history.cliff]) {
+        assert.equal(channel.count, 1);
+        assert.ok(channel.ageMs > 0);
+    }
     const hw = chassis();
     assert.equal(hw.lidar, false);
     assert.equal(hw.motionCount, 0);

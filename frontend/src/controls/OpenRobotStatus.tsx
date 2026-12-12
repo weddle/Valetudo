@@ -80,6 +80,51 @@ const NavigationTiming = ({timing}: {timing: Timing}) => (
     </Box>
 );
 
+type ContactHistory = Record<"bumper" | "drop" | "cliff", ({count: number; ageMs: number} | null)[]>;
+const channels = {
+    bumper: ["Left bumper", "Right bumper"],
+    drop: ["Left wheel drop", "Right wheel drop"],
+    cliff: ["Left cliff", "Front left cliff", "Front right cliff", "Right cliff"]
+};
+
+function since(ms: number) {
+    if (ms < 1000) {
+        return "<1 s";
+    }
+    if (ms < 60000) {
+        return `${Math.floor(ms / 1000)} s`;
+    }
+    if (ms < 3600000) {
+        return `${Math.floor(ms / 60000)} min`;
+    }
+    return `${Math.floor(ms / 3600000)} h`;
+}
+
+const ContactEvents = ({history}: {history: ContactHistory}) => {
+    const rows = (Object.keys(channels) as (keyof ContactHistory)[]).flatMap(key =>
+        history[key].flatMap((event, i) => event ? [{label: channels[key][i], ...event}] : [])
+    ).sort((a, b) => a.ageMs - b.ageMs);
+    if (!rows.length) {
+        return null;
+    }
+    return <Box component="details" sx={{my: 1}}>
+        <Box component="summary" sx={{cursor: "pointer"}}>Recent sensor events</Box>
+        <Box component="table" sx={{width: "100%", fontVariantNumeric: "tabular-nums", textAlign: "right",
+            "& th:first-of-type": {textAlign: "left"}}}>
+            <thead><tr><th>Input</th><th>Count</th><th>Last seen</th></tr></thead>
+            <tbody>{rows.map(row => <tr key={row.label}>
+                <th scope="row">{row.label}</th>
+                <td>{row.count}</td>
+                <td>{since(row.ageMs)} ago</td>
+            </tr>)}</tbody>
+        </Box>
+        <Typography variant="caption">
+            Observed since navigation started. A signal held across a data gap can count again.
+            Check the current inputs above before resuming.
+        </Typography>
+    </Box>;
+};
+
 type ChassisInputs = {
     bumper: [boolean, boolean];
     drop: [boolean, boolean];
@@ -143,6 +188,7 @@ type Report = null | {stale: true} | {
     routeFault?: keyof typeof routeWarnings;
     timing?: Timing;
     inputs?: ChassisInputs;
+    contactHistory?: ContactHistory;
     currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
     audio?: {result: keyof typeof speakerStatus};
@@ -375,6 +421,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     Cleaning runs · {data.statistics.count}{data.statistics.storage === "memory" && " this session"}
                 </Typography>}
                 {data.inputs && <ChassisSample sample={data.inputs} />}
+                {data.contactHistory && <ContactEvents history={data.contactHistory} />}
                 {data.timing && <NavigationTiming timing={data.timing} />}
                 {data.currentsMa && <Typography variant="body2">
                     Motor current (mA) · Left wheel {data.currentsMa[0]} · Right wheel {data.currentsMa[1]}

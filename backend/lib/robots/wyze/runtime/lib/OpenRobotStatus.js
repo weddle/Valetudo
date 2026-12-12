@@ -261,6 +261,18 @@ function runtimeTiming(value) {
     return Object.freeze(result);
 }
 
+function contactHistory(value) {
+    const valid = (list, length) => Array.isArray(list) && list.length === length &&
+        list.every(item => item === null || (Number.isInteger(item?.count) && item.count > 0 &&
+            item.count <= 0xffffffff && Number.isSafeInteger(item.ageMs) && item.ageMs >= 0));
+    if (!valid(value?.bumper, 2) || !valid(value?.drop, 2) || !valid(value?.cliff, 4)) {
+        return null;
+    }
+    const copy = items => Object.freeze(items.map(entry => entry &&
+        Object.freeze({count: entry.count, ageMs: entry.ageMs})));
+    return Object.freeze({bumper: copy(value.bumper), drop: copy(value.drop), cliff: copy(value.cliff)});
+}
+
 function chassisInputs(value) {
     const vector = (a, n, valid) => Array.isArray(a) && a.length === n && a.every(valid);
     const flag = v => typeof v === "boolean";
@@ -332,6 +344,7 @@ function decode(payload, extended = false) {
         r.carpet.rooms.every(id => timer.rooms.includes(id)) &&
         (r.carpet.boostRoom === null || (r.carpet.enabled && !timer.fan && r.carpet.rooms.includes(r.carpet.boostRoom)));
     const timing = native && runtimeTiming(r.timing);
+    const history = native && contactHistory(r.contactHistory);
     const inputs = native && r.telemetryFresh && chassisInputs(r.inputs);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
@@ -361,6 +374,7 @@ function decode(payload, extended = false) {
             boostRoom: r.carpet.boostRoom})} : {}),
         ...(timing ? {timing: timing} : {}),
         ...(inputs ? {inputs: inputs} : {}),
+        ...(history ? {contactHistory: history} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
         ...(native && r.telemetryFresh && typeof r.wheelAckPending === "boolean" ?
