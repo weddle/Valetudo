@@ -172,7 +172,7 @@ function decode(payload) {
     const floors = catalog(r.floors, native);
     const job = mission(r.mission);
     const totals = native && statistics(r.statistics);
-    const dock = docking(r.dock);
+    const dock = r.telemetryFresh && docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
     const timer = native && Timer.decode(r.timer);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&

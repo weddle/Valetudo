@@ -78,6 +78,7 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         assert.equal(decode({idle: false, mission: {...mission, ...bad}}).mission, undefined);
     }
     const dock = {stage: "failed", contact: false, retries: 3};
+    assert.equal(decode({dock: dock, telemetryFresh: false}).dock, undefined);
     for (const stage of ["depart", "blocked", "failed"]) {
         assert.deepEqual(decode({dock: {...dock, stage: stage, extra: 0}}).dock, {...dock, stage: stage});
     }
@@ -478,6 +479,35 @@ test("Wyze low battery blocks new jobs and still allows return and stop", {
     await assert.rejects(basic.home(), {code: "ERR_RUNTIME_BATTERY"});
     await basic.stop();
     await mode(0);
+});
+
+test("Valetudo sees contact release and automatic reseating on the simulated dock", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+}, async t => {
+    const {basic, robot, event, status, until} = await startPair(t);
+    const attribute = name => robot.state.getFirstMatchingAttribute({attributeClass: name});
+    const seated = () => status()?.dock?.contact && status()?.idle &&
+        attribute("StatusStateAttribute")?.value === "docked" &&
+        attribute("BatteryStateAttribute")?.flag === "charging";
+    event("station");
+    await until(seated, "missing initial seated state");
+    event("preseat");
+    await until(() => status()?.dock?.contact === false && attribute("StatusStateAttribute")?.value === "idle",
+        "transient charging signal treated as seated");
+    assert.equal(attribute("BatteryStateAttribute").flag, "none");
+    event("clear");
+    await until(seated, "contact did not recover");
+    await basic.start();
+    await until(() => status()?.dock?.stage === "depart" && status().odom[0] < -0.07 &&
+        !status().dock.contact, "missing departure");
+    await basic.stop();
+    await until(() => status()?.idle && attribute("StatusStateAttribute")?.value === "idle", "missing stop");
+    assert.equal(attribute("BatteryStateAttribute").flag, "none");
+    await basic.home();
+    await until(() => status()?.dock?.stage === "approach", "missing approach");
+    await until(seated, "missing automatic reseating");
+    assert.equal(status().statistics.count, 0);
+    assert.equal(status().motionFault, false);
 });
 
 test("Valetudo drives the isolated pair through cleaning, pause, return and exploration", {
