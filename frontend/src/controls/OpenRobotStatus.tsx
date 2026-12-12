@@ -9,6 +9,7 @@ type Pose = [number, number, number];
 type Report = null | {stale: true} | {
     stale: false;
     armed: boolean;
+    backend?: "compatibility" | "simulated" | "serial";
     telemetryFresh: boolean;
     frontFresh: boolean;
     frontRangeM: number | null;
@@ -57,7 +58,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
     return (
         <Stack spacing={0.5}>
             <Typography variant="subtitle2">
-                Open Robot · {data.armed ? "Motors armed" : "Motors disarmed"}
+                Open Robot · {data.backend === "simulated" ?
+                    (data.armed ? "Simulation · Drive enabled" : "Simulation · Drive disabled") :
+                    (data.armed ? "Motors armed" : "Motors disarmed")}
             </Typography>
             {warnings.length > 0 && (
                 <Alert severity={data.cliffOrDrop || data.motionFault ? "error" : "warning"}>
@@ -74,6 +77,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 </Typography>
                 <Typography variant="body2">Map position · {coordinates(data.pose)}</Typography>
                 <Typography variant="body2">Wheel odometry · {coordinates(data.odom)}</Typography>
+                {data.backend && <Typography variant="body2">
+                    Hardware link · {{compatibility: "Wyze bridge", simulated: "Simulated chassis", serial: "Local UARTs"}[data.backend]}
+                </Typography>}
                 <Typography variant="body2">Map export · {data.mapExport}</Typography>
                 <Typography variant="body2">
                     Consumable estimates · {data.usageStorage === "memory" ? "This session" : "Local file configured"}

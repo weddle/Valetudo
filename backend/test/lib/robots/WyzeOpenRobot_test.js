@@ -22,7 +22,7 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         usageMinutes: {main_brush: 5, side_brush: 2, filter: 12}
     };
     const decode = fields => OpenRobot.decode(Buffer.from(JSON.stringify({...status, ...fields})));
-    for (const fields of [{version: 2}, {armed: 1}, {frontFresh: false}, {scans: -1},
+    for (const fields of [{version: 2}, {backend: "unknown"}, {armed: 1}, {frontFresh: false}, {scans: -1},
         {pose: [0]}, {usageMinutes: {}}, {frontRangeM: null}]) {
         assert.equal(decode(fields), null);
     }
@@ -208,4 +208,85 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     assert.deepEqual(ingest(matrix.subarray(0, -1)).raster, base.raster);
     store.preferHighDetail = false;
     assert.deepEqual(ingest(matrix).raster, base.raster);
+});
+
+test("Valetudo drives the isolated pair through cleaning, pause, return and exploration", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 35000
+}, async t => {
+    const dir = fs.mkdtempSync(join(require("node:os").tmpdir(), "open-robot-pair-"));
+    const wyzePath = join(dir, "wyze.sock");
+    const children = [];
+    let robot;
+    const launch = name => {
+        // Both processes must negotiate the simulation profile before commands work.
+        const child = spawn(join(bin, name), ["--simulate", "--run-dir", dir, "--arm-motors"],
+            {stdio: ["ignore", "ignore", "inherit"]});
+        children.push(child);
+    };
+    t.after(async () => {
+        await robot?.shutdown();
+        for (const child of children.reverse()) {
+            if (child.exitCode === null && child.signalCode === null) {
+                const exited = once(child, "exit");
+                child.kill("SIGTERM");
+                await exited;
+            }
+        }
+        fs.rmSync(dir, {recursive: true, force: true});
+    });
+    async function until(condition, reason) {
+        for (let n = 0; n < 200; n++) {
+            if (condition()) {
+                return;
+            }
+            assert.ok(children.every(c => c.exitCode === null && c.signalCode === null), "runtime process exited");
+            await delay(25);
+        }
+        assert.fail(reason);
+    }
+    launch("wvcr-hardwared");
+    await until(() => fs.existsSync(join(dir, "sim-hardware.sock")), "missing simulator");
+    launch("wvcr-robotd");
+    await until(() => fs.existsSync(wyzePath), "missing local robot socket");
+    const controller = new RuntimeController({
+        transport: new RobotAppTransport({socketPath: wyzePath, allowNativeWrites: true}),
+        store: new ObservationStore({stockTracking: true, mapsEnabled: true}),
+        allowNativeWrites: true, enableControls: true, stockTracking: true
+    });
+    robot = new Wyze({controller: controller, config: {get: function() {
+        return false;
+    }}, valetudoEventStore: {}, enableControls: true, allowNativeWrites: true});
+    await robot.startup();
+    const status = () => controller.openRobotSnapshot();
+    const mode = id => until(() => controller.snapshot().status?.fields?.mode?.value === id, "missing mode " + id);
+    await until(() => status()?.telemetryFresh, "missing live hardware status");
+    assert.equal(status().backend, "simulated");
+    assert.equal(status().armed, true);
+    const basic = robot.capabilities.BasicControlCapability;
+    const fan = robot.capabilities.FanSpeedControlCapability;
+    await fan.selectPreset("low");
+    await until(() => controller.preferenceSnapshot()?.fan?.value === "low", "missing low fan preset");
+    await basic.start();
+    await mode(1);
+    await until(() => status()?.frontFresh && status()?.odom[0] > 0.02, "no simulated wheel travel");
+    await basic.pause();
+    await mode(4);
+    await basic.start();
+    await mode(1);
+    await basic.stop();
+    await mode(0);
+    await basic.home();
+    await mode(5);
+    await basic.stop();
+    await mode(0);
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await mode(45);
+    await basic.pause();
+    await mode(46);
+    await basic.start();
+    await mode(45);
+    await basic.stop();
+    await mode(0);
+    await until(() => robot.state.map.pixelSize === 2.5, "missing live HD map");
+    assert.ok(robot.state.map.layers.some(layer => layer.type === "wall"));
 });

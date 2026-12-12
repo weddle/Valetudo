@@ -56,6 +56,7 @@ function decode(payload) {
         return null;
     }
     if (r?.version !== 1 ||
+        (r.backend !== undefined && !["compatibility", "simulated", "serial"].includes(r.backend)) ||
         !["armed", "telemetryFresh", "frontFresh", "cliffOrDrop", "bumper", "motionFault"].every(k => typeof r[k] === "boolean") ||
         !Number.isSafeInteger(r.scans) || r.scans < 0 ||
         !pose(r.odom) || !pose(r.pose) ||
@@ -71,6 +72,7 @@ function decode(payload) {
     const floors = catalog(r.floors);
     return Object.freeze({
         version: 1,
+        ...(r.backend ? {backend: r.backend} : {}),
         ...(floors && typeof r.idle === "boolean" && typeof r.localizing === "boolean" ?
             {floors: floors, idle: r.idle, localizing: r.localizing} : {}),
         armed: r.armed,
