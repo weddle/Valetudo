@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const OpenRobot = require("../../../lib/robots/wyze/runtime/lib/OpenRobotStatus");
+const TotalStatistics = require("../../../lib/robots/wyze/WyzeTotalStatisticsCapability");
 const Wyze = require("../../../lib/robots/wyze/WyzeValetudoRobot");
 const {createServer} = require("node:net");
 const {execFileSync, spawn} = require("node:child_process");
@@ -28,6 +29,16 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
+    const run = {kind: "zones", started: null, outcome: "covered", toolMs: 2319, areaCm2: 120};
+    const totals = {storage: "memory", count: 1, toolMs: 2319, areaCm2: 120, recent: [run]};
+    const history = {backend: "serial", statistics: totals};
+    assert.deepEqual(decode(history).statistics, totals);
+    assert.equal(decode({...history, backend: "compatibility"}).statistics, undefined);
+    for (const fields of [{count: 0}, {storage: "disk"}, {toolMs: 20}, {areaCm2: -1},
+        {recent: [null]}, {recent: [run, run]}, {recent: [{...run, started: 1}]},
+        {recent: [{...run, outcome: "docked"}]}, {recent: [{...run, kind: "explore"}]}]) {
+        assert.equal(decode({...history, statistics: {...totals, ...fields}}).statistics, undefined);
+    }
     const wheel = {backend: "serial", wheelFault: "right", currentsMa: [0, 12, 300, 40, 65535]};
     assert.equal(decode(wheel).wheelFault, "right");
     assert.deepEqual(decode(wheel).currentsMa, wheel.currentsMa);
@@ -90,6 +101,19 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
 });
 
 const bin = process.env.OPEN_ROBOT_BIN;
+test("local totals expire with the report and cannot cross connections", async () => {
+    const totals = {storage: "memory", count: 0, toolMs: 0, areaCm2: 0, recent: []};
+    const session = {phase: "connected", openRobot: {report: {statistics: totals}, until: 100}};
+    let now = 99;
+    const cap = new TotalStatistics({}, () => OpenRobot.current(session, now));
+    assert.deepEqual((await cap.getStatistics()).map(p => p.value), [0, 0, 0]);
+    now = 100;
+    await assert.rejects(cap.getStatistics(), /unavailable/);
+    now = 99;
+    session.phase = "closing";
+    await assert.rejects(cap.getStatistics(), /unavailable/);
+});
+
 test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 25000
 }, async t => {
@@ -169,6 +193,7 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     }
     peer.write(frame);
     await until(() => status()?.scans === 1, "no scan processed");
+    assert.equal(robot.capabilities.TotalStatisticsCapability, undefined);
     const cap = robot.capabilities.ConsumableMonitoringCapability;
     const parts = await cap.getConsumables();
     assert.equal(parts[0].remaining.value, 300 * 60 - 61);
@@ -653,7 +678,7 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     assert.equal((await api("robot")).implementation, model);
     const capabilities = await api("robot/capabilities");
     for (const name of ["BasicControl", "FanSpeedControl", "MappingPass", "MapSegmentation", "ZoneCleaning",
-        "CombinedVirtualRestrictions", "DoNotDisturb", "CurrentStatistics", "ConsumableMonitoring", "MapReset"]) {
+        "CombinedVirtualRestrictions", "DoNotDisturb", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
         assert.ok(capabilities.includes(name + "Capability"), "missing " + name);
     }
     const first = await untilStatus(s => s.idle && s.backend === "simulated");
@@ -672,7 +697,17 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     await basic("pause");
     await untilStatus(s => s.mission?.paused);
     await basic("stop");
-    await untilStatus(s => s.idle);
+    const finished = await untilStatus(s => s.idle && s.statistics?.storage === "saved");
+    const totals = caps + "TotalStatisticsCapability";
+    assert.deepEqual((await api(totals + "/properties")).availableStatistics, ["time", "area", "count"]);
+    const points = await api(totals);
+    const count = points.find(p => p.type === "count");
+    assert.equal(count.value, 1);
+    assert.equal(count.metaData.openRobot.storage, "saved");
+    assert.deepEqual(count.metaData.openRobot.recent, finished.statistics.recent);
+    assert.equal(finished.statistics.recent[0].outcome, "stopped");
+    assert.equal(points.find(p => p.type === "area").value, finished.statistics.areaCm2);
+    assert.equal(points.find(p => p.type === "time").value, Math.floor(finished.statistics.toolMs / 1000));
     assert.equal((await api("robot/state/map")).pixelSize, 2.5);
     assert.equal((await api(caps + "ConsumableMonitoringCapability")).length, 3);
     const timerProps = await api("timers/properties");

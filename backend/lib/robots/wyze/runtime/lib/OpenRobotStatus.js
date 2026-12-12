@@ -71,6 +71,41 @@ function mission(value) {
     });
 }
 
+function statistics(value) {
+    const valid = n => Number.isSafeInteger(n) && n >= 0;
+    if (!["memory", "saved", "pending", "error", "unreadable"].includes(value?.storage) ||
+        !valid(value.count) || value.count > 0xffffffff || !valid(value.toolMs) || !valid(value.areaCm2) ||
+        !Array.isArray(value.recent) || value.recent.length > Math.min(value.count, 5)) {
+        return null;
+    }
+    let time = value.toolMs;
+    let area = value.areaCm2;
+    const recent = [];
+    for (const run of value.recent) {
+        if (!["clean", "zones", "rooms"].includes(run?.kind) ||
+            !["covered", "return", "stopped", "battery", "interrupted"].includes(run.outcome) ||
+            !(run.started === null || (Number.isSafeInteger(run.started) &&
+                run.started >= 1577836800 && run.started <= 253402300799)) ||
+            !valid(run.toolMs) || run.toolMs === 0 || run.toolMs > time ||
+            !valid(run.areaCm2) || run.areaCm2 > 0xffffffff || run.areaCm2 > area) {
+            return null;
+        }
+        time -= run.toolMs;
+        area -= run.areaCm2;
+        recent.push(Object.freeze({
+            kind: run.kind, outcome: run.outcome, started: run.started,
+            toolMs: run.toolMs, areaCm2: run.areaCm2
+        }));
+    }
+    if (value.count === recent.length && (time || area)) {
+        return null;
+    }
+    return Object.freeze({
+        count: value.count, toolMs: value.toolMs, areaCm2: value.areaCm2,
+        storage: value.storage, recent: Object.freeze(recent)
+    });
+}
+
 function docking(value) {
     if (!["idle", "depart", "blocked", "transit", "align", "approach", "backout", "docked", "failed"].includes(value?.stage) ||
         typeof value.contact !== "boolean" || !Number.isInteger(value.retries) ||
@@ -136,6 +171,7 @@ function decode(payload) {
     const native = ["serial", "simulated"].includes(r.backend);
     const floors = catalog(r.floors, native);
     const job = mission(r.mission);
+    const totals = native && statistics(r.statistics);
     const dock = docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
     const timer = native && Timer.decode(r.timer);
@@ -146,6 +182,7 @@ function decode(payload) {
     return Object.freeze({
         version: 1,
         ...(dock ? {dock: dock} : {}),
+        ...(totals ? {statistics: totals} : {}),
         ...(battery ? {battery: battery} : {}),
         ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
             {dustbinInstalled: r.dustbinInstalled} : {}),

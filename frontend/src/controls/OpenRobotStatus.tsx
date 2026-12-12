@@ -1,7 +1,7 @@
 import React from "react";
 import {Alert, Box, Stack, Typography} from "@mui/material";
 import {useQuery} from "@tanstack/react-query";
-import {valetudoAPI} from "../api";
+import {OpenRobotHistory, valetudoAPI} from "../api";
 
 import OpenRobotFloors, {FloorCatalog} from "./OpenRobotFloors";
 
@@ -43,6 +43,7 @@ type Report = null | {stale: true} | {
     };
     timer?: {fan: string | null; slot: number | null; floorId: string | null};
     recoveryRequired?: boolean;
+    statistics?: OpenRobotHistory & {count: number};
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -100,6 +101,8 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         battery?.level === "blocked" && "Battery voltage out of range or recovering · Motion blocked",
         battery?.level === "low" && "Low battery · Recharge before starting a new task",
         battery?.level === "reserve" && "Battery reserve · Only return to dock is available",
+        data.statistics?.storage === "error" && "Could not save cleaning history · Retrying",
+        data.statistics?.storage === "unreadable" && "Cleaning history unreadable · Only this session is shown",
         prefs?.storage === "error" && "Could not save settings · Retrying",
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
@@ -154,6 +157,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 </Typography>
                 {data.dustbinInstalled !== undefined && <Typography variant="body2">
                     Dustbin · {data.dustbinInstalled ? "Installed" : "Missing"}
+                </Typography>}
+                {data.statistics && <Typography variant="body2">
+                    Cleaning runs · {data.statistics.count}{data.statistics.storage === "memory" && " this session"}
                 </Typography>}
                 {data.currentsMa && <Typography variant="body2">
                     Motor current (mA) · Left wheel {data.currentsMa[0]} · Right wheel {data.currentsMa[1]}

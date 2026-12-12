@@ -1,5 +1,6 @@
 import React from "react";
 import {
+    Box,
     Button,
     Card,
     CardContent,
@@ -12,10 +13,10 @@ import {
     Typography,
     useTheme,
 } from "@mui/material";
-import {Capability, useTotalStatisticsQuery, ValetudoDataPoint} from "../api";
+import {Capability, OpenRobotHistory, useTotalStatisticsQuery, ValetudoDataPoint} from "../api";
 import {useCapabilitiesSupported} from "../CapabilitiesProvider";
 import PaperContainer from "../components/PaperContainer";
-import {adjustHexColorBrightness, getFriendlyStatName, getHumanReadableStatValue} from "../utils";
+import {adjustHexColorBrightness, convertSecondsToHumans, getFriendlyStatName, getHumanReadableStatValue} from "../utils";
 import {History as HistoryIcon} from "@mui/icons-material";
 import {StatisticsAchievement, statisticsAchievements} from "./res/StatisticsAchievements";
 import {useIsMobileView} from "../hooks";
@@ -271,6 +272,50 @@ const StatisticsAward: React.FunctionComponent<{ achievement?: StatisticsAchieve
     );
 };
 
+const runNames = {clean: "Full clean", rooms: "Rooms", zones: "Zones"};
+const runOutcomes = {
+    covered: "Coverage complete", stopped: "Stopped", return: "Return requested",
+    battery: "Low battery return", interrupted: "Interrupted"
+};
+const storageMessages = {
+    memory: "Totals cover this session only.",
+    saved: "Totals are saved on this robot.",
+    pending: "Saving totals on this robot…",
+    error: "Could not save totals. The robot will retry.",
+    unreadable: "The saved history could not be read. Only this session is shown."
+};
+
+const RecentRuns = ({history}: {history: OpenRobotHistory}): React.ReactElement => {
+    const {storage, recent} = history;
+    const warning = storage === "error" || storage === "unreadable";
+
+    return (
+        <Grid2 size={12}>
+            <Card>
+                <CardContent>
+                    <Typography variant="h6">Recent cleaning runs</Typography>
+                    <Typography variant="body2" color={warning ? "warning.main" : "text.secondary"}>
+                        {storageMessages[storage]}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        Runs include early stops. Time and area are estimates while the cleaning tools were active.
+                    </Typography>
+                    {recent.map((run, index) => (
+                        <Box key={index} sx={{borderTop: 1, borderColor: "divider", mt: 1.5, pt: 1}}>
+                            <Typography variant="subtitle2">{runNames[run.kind]} · {runOutcomes[run.outcome]}</Typography>
+                            <Typography variant="body2">
+                                {run.started === null ? "Start time unknown" : new Date(run.started * 1000).toLocaleString()}
+                                {" · "}{run.toolMs < 1000 ? "<1s" : convertSecondsToHumans(Math.floor(run.toolMs / 1000))}
+                                {" · "}{(run.areaCm2 / 10000).toFixed(2)} m²
+                            </Typography>
+                        </Box>
+                    ))}
+                </CardContent>
+            </Card>
+        </Grid2>
+    );
+};
+
 const TotalStatisticsInternal: React.FunctionComponent = (): React.ReactElement => {
     const {
         data: totalStatisticsState,
@@ -289,7 +334,8 @@ const TotalStatisticsInternal: React.FunctionComponent = (): React.ReactElement 
             return <Typography color="error">Error loading statistics</Typography>;
         }
 
-        const statistics = totalStatisticsState.sort((a, b) => {
+        const history = totalStatisticsState.find(p => p.type === "count")?.metaData?.openRobot;
+        const statistics = totalStatisticsState.slice().sort((a, b) => {
             const aMapped = SORT_ORDER[a.type] ?? 10;
             const bMapped = SORT_ORDER[b.type] ?? 10;
 
@@ -307,6 +353,7 @@ const TotalStatisticsInternal: React.FunctionComponent = (): React.ReactElement 
         return (
             <Grid2 container spacing={2}>
                 {statistics}
+                {history && <RecentRuns history={history}/>}
             </Grid2>
         );
     }, [totalStatisticsError, totalStatisticsPending, totalStatisticsState]);

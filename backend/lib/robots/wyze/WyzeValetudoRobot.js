@@ -38,6 +38,7 @@ const {stockMapMatchesSaved} = require("./runtime/features/maps/stock-map-stream
 const {createMapTransform} = require("./runtime/features/maps/geometry.cjs");
 const {validStockVersion} = require("./runtime/features/device-info/stock-version.cjs");
 const {mountWyzeExtensionRoutes} = require("./WyzeExtensionRoutes");
+const WyzeTotalStatisticsCapability = require("./WyzeTotalStatisticsCapability");
 const WyzeBasicControlCapability = require("./WyzeBasicControlCapability");
 
 const {VALUE} = StatusStateAttribute;
@@ -413,6 +414,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
             readSnapshot: () => this.#controller.maintenanceSnapshot(), quietHours, allowNativeWrites: this.#allowNativeWrites,
             upstream: {CurrentStatisticsCapability, ValetudoDataPoint, DoNotDisturbCapability, ValetudoDNDConfiguration}});
         maintenance.forEach(capability => this.registerCapability(capability));
+        if (this.#localRuntime) {
+            this.registerCapability(new WyzeTotalStatisticsCapability(this, () => this.#controller.openRobotSnapshot?.()));
+        }
         if (this.#allowNativeWrites) {
             const getGrid = () => this.#controller.activeDisplayGrid?.() ?? null;
             this.registerCapability(new WyzeFanSpeed(this, this.#submit));

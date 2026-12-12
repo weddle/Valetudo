@@ -68,6 +68,10 @@ Loading or starting a blank map discards unsaved changes to the working map. Del
 
 The consumable controls use minute estimates from the current Open Robot session when available. A new firmware state directory starts at zero. The stock INI is untouched. The reports expire after 2.5 seconds without an update. Stock systems do not need the optional report.
 
+With the matching native hardwared and robotd pair, **Statistics** shows cumulative cleaning time, estimated area and run count. Recent runs include the outcome, estimated time with tools powered and area swept. Coverage completion and seated dock contact are separate events. Starting and stopping a cleaning job with no tool use does not count. Pausing and resuming a job counts once.
+
+The robot retains five summaries plus totals when configured with a state directory. Without one, the totals cover the current session. Clock readings before 2020 display as unknown. The robot never stores a map or a room name in the cleaning history. A consumable reset leaves these totals unchanged.
+
 ## Reverting to Stock
 
 ```sh

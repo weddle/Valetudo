@@ -580,7 +580,19 @@ export interface UpdaterState {
 
 export type ValetudoDataPointType = "count" | "time" | "area"
 
+export interface OpenRobotHistory {
+    storage: "memory" | "saved" | "pending" | "error" | "unreadable";
+    recent: {
+        kind: "clean" | "rooms" | "zones";
+        outcome: "covered" | "stopped" | "return" | "battery" | "interrupted";
+        started: number | null;
+        toolMs: number;
+        areaCm2: number;
+    }[];
+}
+
 export interface ValetudoDataPoint {
+    metaData?: {openRobot?: OpenRobotHistory},
     timestamp: string,
     type: ValetudoDataPointType,
     value: number
