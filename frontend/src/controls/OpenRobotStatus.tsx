@@ -11,6 +11,13 @@ const missionNames = {
     explore: "Mapping", return: "Returning to dock"
 };
 
+const wheelWarnings = {
+    left: "No movement detected at the left wheel · Check for obstructions before resuming",
+    right: "No movement detected at the right wheel · Check for obstructions before resuming",
+    both: "No wheel movement detected · Check both wheels before resuming",
+    discontinuity: "Wheel counter jumped · Robot position is uncertain"
+};
+
 const dockStages = {
     depart: "Leaving dock", blocked: "Departure blocked",
     idle: "Idle", transit: "Navigating to dock", align: "Searching for dock signal",
@@ -23,6 +30,8 @@ type Report = null | {stale: true} | {
     backend?: "compatibility" | "simulated" | "serial";
     dock?: {stage: keyof typeof dockStages; retries: number; contact: boolean};
     dustbinInstalled?: boolean;
+    wheelFault?: keyof typeof wheelWarnings;
+    currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
     settings?: {
         storage: "memory" | "saved" | "pending" | "error";
@@ -94,13 +103,14 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         prefs?.storage === "error" && "Could not save settings · Retrying",
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
-        data.recoveryRequired && "Map verification stopped · Motion blocked · Reload a saved floor or start a blank map",
+        data.wheelFault && wheelWarnings[data.wheelFault],
+        data.recoveryRequired && "Motion blocked · Reload a saved floor or start a blank map",
         !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
         dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
         dock?.stage === "blocked" && "Check the dock contacts and space behind the robot before retrying",
-        data.motionFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
+        data.motionFault && !data.wheelFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
         !data.frontFresh && !data.idle && "Front scan unavailable"
     ].filter(Boolean);
@@ -144,6 +154,10 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 </Typography>
                 {data.dustbinInstalled !== undefined && <Typography variant="body2">
                     Dustbin · {data.dustbinInstalled ? "Installed" : "Missing"}
+                </Typography>}
+                {data.currentsMa && <Typography variant="body2">
+                    Motor current (mA) · Left wheel {data.currentsMa[0]} · Right wheel {data.currentsMa[1]}
+                    {" · "}Side brush {data.currentsMa[2]} · Roller {data.currentsMa[3]} · Auxiliary {data.currentsMa[4]}
                 </Typography>}
                 {battery && <Typography variant="body2">
                     Battery · {battery.volts.toFixed(1)} V · Charge estimated from voltage

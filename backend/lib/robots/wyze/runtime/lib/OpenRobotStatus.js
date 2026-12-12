@@ -139,6 +139,9 @@ function decode(payload) {
     const dock = docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
     const timer = native && Timer.decode(r.timer);
+    const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
+        r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
+    const wheelFault = native && ["left", "right", "both", "discontinuity"].includes(r.wheelFault);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,
@@ -147,6 +150,8 @@ function decode(payload) {
         ...(native && r.telemetryFresh && typeof r.dustbinInstalled === "boolean" ?
             {dustbinInstalled: r.dustbinInstalled} : {}),
         ...(timer ? {timer: timer} : {}),
+        ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
+        ...(wheelFault ? {wheelFault: r.wheelFault} : {}),
         ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
         ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),

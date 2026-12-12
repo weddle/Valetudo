@@ -28,6 +28,15 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
+    const wheel = {backend: "serial", wheelFault: "right", currentsMa: [0, 12, 300, 40, 65535]};
+    assert.equal(decode(wheel).wheelFault, "right");
+    assert.deepEqual(decode(wheel).currentsMa, wheel.currentsMa);
+    assert.equal(decode({...wheel, backend: "compatibility"}).wheelFault, undefined);
+    assert.equal(decode({...wheel, wheelFault: "invalid"}).wheelFault, undefined);
+    assert.equal(decode({...wheel, telemetryFresh: false}).currentsMa, undefined);
+    for (const invalid of [[0], [1, 2, 3, 4, 65536], [0, 1, 2, 3, -1], [1, 0, 1.2, 2, 3]]) {
+        assert.equal(decode({...wheel, currentsMa: invalid}).currentsMa, undefined);
+    }
     const binStatus = {backend: "simulated", dustbinInstalled: false};
     assert.equal(decode(binStatus).dustbinInstalled, false);
     assert.equal(decode({...binStatus, dustbinInstalled: 0}).dustbinInstalled, undefined);
@@ -374,6 +383,26 @@ test("Valetudo confirms native quiet hours and fan settings with local storage",
     await dnd.setDndConfiguration({enabled: false, start: {hour: 22, minute: 0}, end: midnight});
     await until(() => settings()?.quietEnabled === false && !settings().quietActive &&
         settings().storage === "saved", "quiet hours still enabled");
+});
+
+test("Wyze wheel feedback distinguishes blocked wheels and lost localization", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+}, async t => {
+    const {robot, basic, status, until, event, mode} = await startPair(t);
+    assert.deepEqual(status().currentsMa, [0, 0, 0, 0, 0]);
+    event("jam-right");
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await until(() => status()?.wheelFault === "right" && status().mission.paused, "missing wheel alert");
+    event("clear");
+    await basic.stop();
+    await mode(0);
+    await until(() => status()?.idle && !status().wheelFault, "wheel fault did not clear");
+    event("jump");
+    await until(() => status()?.wheelFault === "discontinuity" && status().recoveryRequired, "missing counter alert");
+    await assert.rejects(basic.start(), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
+    await assert.rejects(basic.home(), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
+    await robot.capabilities.MapResetCapability.reset();
+    await until(() => status()?.idle && !status().wheelFault && !status().localizing, "map reset did not recover");
 });
 
 test("Wyze bin removal blocks commands and reinstating the bin leaves cleaning paused", {
