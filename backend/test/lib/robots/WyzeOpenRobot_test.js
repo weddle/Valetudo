@@ -439,8 +439,8 @@ async function isolatedRuntime(t, persist, armed = true) {
         }
         fs.rmSync(dir, {recursive: true, force: true});
     });
-    async function until(condition, reason) {
-        for (let n = 0; n < 200; n++) {
+    async function until(condition, reason, timeoutMs = 5000) {
+        for (let n = 0; n < timeoutMs / 25; n++) {
             if (condition()) {
                 return;
             }
@@ -563,6 +563,11 @@ test("Go To validates the display window and exact request and receipt shapes", 
     }
     const ack = {result: "started", requestId: id, target: [1, 0], outcome: null};
     assert.deepEqual(nav.decode(ack), ack);
+    assert.equal(nav.decode({...ack, dockStart: "true"}).dockStart, undefined);
+    assert.equal(nav.decode({...ack, dockStart: true}).dockStart, true);
+    const depart = nav.start(grid, {x: 250, y: 149}, true);
+    assert.deepEqual(depart, {...action, kind: "depart"});
+    assert.equal(nav.validRequest({...request, action: depart}), true);
     assert.equal(nav.decode({...ack, target: [Infinity, 0]}), null);
     assert.equal(nav.decode({...ack, result: "done"}), null);
 });
@@ -862,8 +867,8 @@ test("Wyze low battery blocks new jobs and still allows return and stop", {
     await mode(0);
 });
 
-test("Valetudo sees contact release and automatic reseating on the simulated dock", {
-    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+test("Valetudo sees contact release and automatic reseating on the simulated dock before Go To", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 40000
 }, async t => {
     const {basic, robot, event, status, until, controller, chassis} = await startPair(t, true, true, true);
     const attribute = name => robot.state.getFirstMatchingAttribute({attributeClass: name});
@@ -901,6 +906,38 @@ test("Valetudo sees contact release and automatic reseating on the simulated doc
     await until(() => status()?.localizing === false && status().timer.ticket, "no location after reseating");
     assert.ok(Math.abs(status().pose[0]) < 0.05);
     assert.equal(chassis().motionCount, before.motionCount);
+    assert.equal(chassis().poweredToolWrites, before.poweredToolWrites);
+    assert.equal(status().statistics.count, 0);
+    assert.equal(status().motionFault, false);
+
+    const ready = () => status()?.navigation?.dockStart && status()?.timer?.ticket && status()?.idle;
+    await until(ready, "missing docked point capability");
+    const go = () => {
+        const grid = controller.activeDisplayGrid(true).grid;
+        return robot.capabilities.GoToLocationCapability.goTo({coordinates: {
+            x: Math.round(100 * (-0.75 - grid.minX)), y: grid.heightCm - 1 + Math.round(100 * grid.minY)
+        }});
+    };
+    event("charge-blocked");
+    await go();
+    await until(() => status()?.dock?.stage === "blocked" && status()?.motionFault, "missed rear obstacle");
+    assert.equal(chassis().motionCount, before.motionCount);
+    assert.equal(chassis().poweredToolWrites, before.poweredToolWrites);
+    event("clear");
+    await assert.rejects(controller.submit("openRobotResumeGoTo"));
+    assert.equal(chassis().motionCount, before.motionCount);
+    await basic.stop();
+    await until(seated, "Go To did not cancel");
+    // Restore the pre-obstruction snapshot before testing the open corridor.
+    await robot.capabilities.MapSnapshotCapability.restoreSnapshot(floor);
+    await until(ready, "no dock start after restoring the unobstructed map");
+    await go();
+    await until(() => status()?.mission?.kind === "goto" && status().dock.stage === "depart" &&
+        !status().dock.contact && status().odom[0] < -0.06, "Go To failed to leave the seat");
+    await until(() => status()?.mission?.kind === "goto" && status().dock.stage === "idle" &&
+        status().odom[0] < -0.16, "Go To failed to finish departure");
+    await until(() => status()?.idle && status().navigation?.outcome === "arrived", "Go To failed to arrive", 12000);
+    assert.ok(Math.abs(status().pose[0] + 0.75) < 0.12);
     assert.equal(chassis().poweredToolWrites, before.poweredToolWrites);
     assert.equal(status().statistics.count, 0);
     assert.equal(status().motionFault, false);

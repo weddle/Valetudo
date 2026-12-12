@@ -15,6 +15,7 @@ function decode(value) {
     }
     return Object.freeze({
         requestId: value.requestId, result: value.result, outcome: value.outcome,
+        ...(value.dockStart === true ? {dockStart: true} : {}),
         target: value.target && Object.freeze(value.target)
     });
 }
@@ -24,19 +25,19 @@ function validRequest(r) {
     return id(r?.requestId) && Object.keys(r).length === 4 && (r.floorId === null || id(r.floorId)) &&
         typeof r.ticket === "string" && /^[0-9a-f]{16}$/u.test(r.ticket) && vector(a?.target, 2) &&
         ((a.kind === "resume" && Object.keys(a).length === 2) ||
-        (a.kind === "start" && vector(a.bounds, 4) && Object.keys(a).length === 3 &&
+        (["start", "depart"].includes(a.kind) && vector(a.bounds, 4) && Object.keys(a).length === 3 &&
             a.bounds[0] <= a.target[0] && a.target[0] < a.bounds[2] &&
             a.bounds[1] <= a.target[1] && a.target[1] < a.bounds[3]));
 }
 
-function start(grid, coordinates) {
+function start(grid, coordinates, departing = false) {
     if (!grid) {
         throw new Error("Go To requires the robot's active map");
     }
     // The HD sidecar and the 5 cm base layer share the same physical extent.
     const target = createMapTransform(grid, {flipY: true}).toNative(coordinates);
     return {
-        kind: "start",
+        kind: departing ? "depart" : "start",
         target: [target.x, target.y],
         bounds: [grid.minX, grid.minY, grid.maxX, grid.maxY]
     };

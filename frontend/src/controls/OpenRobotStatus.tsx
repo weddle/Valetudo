@@ -71,7 +71,7 @@ type Report = null | {stale: true} | {
     recoveryRequired?: boolean;
     localization?: {seed: "waiting" | "dock" | "saved" | null; matched: number; required: number; dockObserved: boolean};
     statistics?: OpenRobotHistory & {count: number};
-    navigation?: {target: [number, number] | null; outcome: "arrived" | "cancelled" | null};
+    navigation?: {dockStart?: boolean; target: [number, number] | null; outcome: "arrived" | "cancelled" | null};
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -189,7 +189,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 "Cliff or wheel drop latched"),
         data.bumper && "Bumper pressed",
         dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
-        dock?.stage === "blocked" && "Check the dock contacts and space behind the robot before retrying",
+        dock?.stage === "blocked" && (job?.kind === "goto" ?
+            "Departure interrupted. Press Stop and check the robot and the space behind it before choosing a new destination." :
+            "Check the dock contacts and space behind the robot before retrying"),
         data.motionFault && !data.wheelFault && !data.routeFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
         !data.frontFresh && !data.idle && "Front scan unavailable"
@@ -221,6 +223,8 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {(data.exploration.floorCm2 / 10000).toFixed(1)} m² of floor observed · Viewpoints reached {data.exploration.visited}
                 {data.exploration.skipped > 0 && " · Skipped " + data.exploration.skipped}
             </Typography>}
+            {job?.kind === "idle" && dock?.contact && data.navigation?.dockStart && data.timer?.ticket &&
+                <Typography variant="caption">Go To on the map can leave the dock. Keep the space behind the robot clear.</Typography>}
             {job?.kind === "goto" && data.navigation?.target && <Typography variant="body2">
                 Destination · {Math.hypot(data.navigation.target[0] - data.pose[0],
                     data.navigation.target[1] - data.pose[1]).toFixed(2)} m away · Cleaning tools off

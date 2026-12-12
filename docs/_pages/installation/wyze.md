@@ -78,7 +78,7 @@ With matching native firmware, select rooms on the live map in cleaning order an
 
 ### Go To
 
-With a matching Open Robot pair and an active map, use **Go To** on the map to select a known patch of floor. Start undocked with a verified position. The robot marks the destination and reports remaining distance under Controls. It travels with the cleaning tools off and stops at the destination. Use Pause and Start to interrupt and continue a trip. Stop cancels it. If a contact or other fault prevents a resume, inspect the cause, check the position, then stop and select another reachable point. Starting a clean or mapping pass while a destination is active is blocked.
+With a matching Open Robot pair and an active map, use **Go To** on the map to select a known patch of floor. Verify the position first. With matching firmware and stable charging contact, Controls indicates when Go To can leave the dock. Keep the area behind the robot clear. The robot checks the mapped exit and fresh rear scan before backing away. If departure is interrupted, press Stop, check the robot and its surroundings, then choose a new destination. Older versions require an undocked start. The robot marks the destination and reports remaining distance under Controls. It travels with the cleaning tools off and stops at the destination. Use Pause and Start to interrupt and continue a trip. Stop cancels it. If a contact or other fault prevents a resume, inspect the cause, check the position, then stop and select another reachable point. Starting a clean or mapping pass while a destination is active is blocked.
 
 ### Isolated Open Robot checks
 

@@ -389,17 +389,18 @@ class RuntimeController extends EventEmitter {
                 nativeWrite = true;
                 const current = this.openRobotSnapshot();
                 this.#checkMotion(false);
-                if (!current?.navigation || !current.timer?.ticket || current.dock?.contact !== false ||
-                    current.floors?.result === 'pending') {
-                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Go To requires a ready, undocked robot and a current floor');
-                }
                 const resume = operation === 'openRobotResumeGoTo';
+                const departing = !resume && current?.dock?.contact === true && current.navigation?.dockStart === true;
+                if (!current?.navigation || !current.timer?.ticket || (!departing && current.dock?.contact !== false) ||
+                    current.floors?.result === 'pending') {
+                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Go To requires a ready robot, a current floor and confirmed dock status');
+                }
                 if (resume ? (params !== undefined || !current.mission?.paused || current.mission.kind !== 'goto' ||
                     !current.navigation.target) : !current.idle) {
                     throw failure('ERR_RUNTIME_UNAVAILABLE', 'Stop the current task before selecting a destination');
                 }
                 const action = resume ? {kind: 'resume', target: current.navigation.target} :
-                    Navigation.start(this.activeDisplayGrid(true)?.grid, params);
+                    Navigation.start(this.activeDisplayGrid(true)?.grid, params, departing);
                 const request = {requestId: randomUUID().replace(/-/g, ''), ticket: current.timer.ticket,
                     floorId: current.timer.floorId, action};
                 if (!Navigation.validRequest(request)) throw new TypeError('Invalid destination');
