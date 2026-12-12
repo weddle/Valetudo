@@ -35,7 +35,9 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         assert.equal(decode({idle: false, mission: {...mission, ...bad}}).mission, undefined);
     }
     const dock = {stage: "failed", contact: false, retries: 3};
-    assert.deepEqual(decode({dock: {...dock, extra: 0}}).dock, dock);
+    for (const stage of ["depart", "blocked", "failed"]) {
+        assert.deepEqual(decode({dock: {...dock, stage: stage, extra: 0}}).dock, {...dock, stage: stage});
+    }
     for (const bad of [{stage: "unknown"}, {contact: 1}, {retries: -1}, {retries: 256}]) {
         assert.equal(decode({dock: {...dock, ...bad}}).dock, undefined);
     }

@@ -12,6 +12,7 @@ const missionNames = {
 };
 
 const dockStages = {
+    depart: "Leaving dock", blocked: "Departure blocked",
     idle: "Idle", transit: "Navigating to dock", align: "Searching for dock signal",
     approach: "Approaching contacts", backout: "Backing away", docked: "Docked", failed: "Docking failed"
 };
@@ -66,12 +67,15 @@ const OpenRobotStatus = (): React.ReactElement | null => {
     }
 
     const job = data.mission;
+    const dock = data.dock;
+    const leaving = dock?.stage === "depart" || dock?.stage === "blocked";
     const warnings = [
         data.localizing && "Verifying saved map · motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
-        data.dock?.stage === "failed" ? "Docking failed · Check the path and dock before retrying" :
-            data.motionFault && "Motion interrupted",
+        dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
+        dock?.stage === "blocked" && "Check the dock contacts and space behind the robot before retrying",
+        data.motionFault && dock?.stage !== "blocked" && dock?.stage !== "failed" && "Motion interrupted",
         !data.telemetryFresh && "Chassis data expired",
         !data.frontFresh && !data.idle && "Front scan unavailable"
     ].filter(Boolean);
@@ -88,10 +92,10 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {job.waypointsTotal > 0 && ["clean", "zones", "rooms"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
             </Typography>}
-            {data.dock && data.telemetryFresh && (data.dock.contact || job?.kind === "return") &&
+            {dock && data.telemetryFresh && (leaving || dock.contact || job?.kind === "return") &&
                 <Typography variant="body2">
-                    {data.dock.contact ? "Dock contact detected" : dockStages[data.dock.stage]}
-                    {data.dock.retries > 0 && ` · Retries ${data.dock.retries}`}
+                    {dock.contact && !leaving ? "Dock contact detected" : dockStages[dock.stage]}
+                    {dock.retries > 0 && ` · Retries ${dock.retries}`}
                 </Typography>}
             {job && (job.toolSeconds > 0 || job.cleanedCm2 > 0) && <Typography variant="body2">
                 {job.kind === "idle" ? "Last run" : "This run"} · Estimated {(job.cleanedCm2 / 10000).toFixed(2)} m²

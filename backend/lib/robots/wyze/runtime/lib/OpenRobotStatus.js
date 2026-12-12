@@ -64,7 +64,7 @@ function mission(value) {
 }
 
 function docking(value) {
-    if (!["idle", "transit", "align", "approach", "backout", "docked", "failed"].includes(value?.stage) ||
+    if (!["idle", "depart", "blocked", "transit", "align", "approach", "backout", "docked", "failed"].includes(value?.stage) ||
         typeof value.contact !== "boolean" || !Number.isInteger(value.retries) ||
         value.retries < 0 || value.retries > 255) {
         return null;
