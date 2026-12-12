@@ -25,21 +25,28 @@ function validRequest(request) {
     if (!request || typeof request !== "object" || Array.isArray(request) ||
         !validRequestId(request.requestId) ||
         !Number.isInteger(request.slot) || request.slot < 1 || request.slot > 5 ||
-        !["save", "restore", "rename", "delete", "new"].includes(request.action)) {
+        !["save", "restore", "rename", "delete", "new", "pin", "unpin"].includes(request.action)) {
         return false;
+    }
+    if (request.action === "pin") {
+        return Object.keys(request).length === 4 && validRequestId(request.floorId);
     }
     const named = ["save", "rename"].includes(request.action);
     return Object.keys(request).length === (named ? 4 : 3) && (!named || validName(request.name));
 }
 
-function catalog(floors) {
+function catalog(floors, native) {
     if (!floors?.slots || typeof floors.slots !== "object" || Array.isArray(floors.slots) ||
         !Object.entries(floors.slots).every(([id, name]) => /^[1-5]$/u.test(id) && validName(name)) ||
         !["idle", "ok", "busy", "storage", "invalid", "unavailable", "pending"].includes(floors.result) ||
         !(floors.result === "idle" ? floors.requestId === null : validRequestId(floors.requestId))) {
         return null;
     }
+    const choice = floors.startup;
+    const startup = native && choice && typeof choice.failed === "boolean" &&
+        (choice.slot === null || (Number.isInteger(choice.slot) && choice.slot >= 1 && choice.slot <= 5));
     return Object.freeze({
+        ...(startup ? {startup: Object.freeze({slot: choice.slot, failed: choice.failed})} : {}),
         slots: Object.freeze(floors.slots),
         requestId: floors.requestId,
         result: floors.result
@@ -126,17 +133,19 @@ function decode(payload) {
     }
 
     const {main_brush, side_brush, filter} = r.usageMinutes;
-    const floors = catalog(r.floors);
+    const native = ["serial", "simulated"].includes(r.backend);
+    const floors = catalog(r.floors, native);
     const job = mission(r.mission);
     const dock = docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
-    const timer = ["serial", "simulated"].includes(r.backend) && Timer.decode(r.timer);
+    const timer = native && Timer.decode(r.timer);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,
         ...(dock ? {dock: dock} : {}),
         ...(battery ? {battery: battery} : {}),
         ...(timer ? {timer: timer} : {}),
+        ...(native && r.recoveryRequired === true ? {recoveryRequired: true} : {}),
         ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),

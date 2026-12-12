@@ -358,7 +358,20 @@ class RuntimeController extends EventEmitter {
                 if (!params || Object.hasOwn(params, 'requestId')) throw new TypeError('Invalid operation');
                 const request = {...params, requestId: randomUUID().replace(/-/g, '')};
                 if (!OpenRobot.validRequest(request)) throw new TypeError('Invalid floor request');
-                if (['restore', 'rename', 'delete'].includes(request.action) &&
+                const startup = current.floors.startup;
+                if (['pin', 'unpin'].includes(request.action) && !startup) {
+                    throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Startup floor storage unavailable');
+                }
+                if (request.action === 'pin' && (!current.idle || current.localizing || startup.failed ||
+                    startup.slot !== null || request.floorId !== current.timer?.floorId || request.slot !== current.timer?.slot)) {
+                    throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Select the active save and clear any previous startup floor');
+                }
+                if ((['save', 'delete'].includes(request.action) && startup &&
+                    (startup.slot === request.slot || (startup.failed && !startup.slot))) ||
+                    (request.action === 'unpin' && startup.slot && startup.slot !== request.slot)) {
+                    throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Check the selected startup floor');
+                }
+                if (['restore', 'rename', 'delete', 'pin'].includes(request.action) &&
                     !Object.hasOwn(current.floors.slots, request.slot)) {
                     throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Selected floor is missing');
                 }

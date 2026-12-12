@@ -8,11 +8,13 @@ import {valetudoAPI} from "../api";
 
 export interface FloorCatalog {
     slots: Record<number, string>;
+    startup?: {slot: number | null; failed: boolean};
     result: "idle" | "ok" | "busy" | "storage" | "invalid" | "unavailable" | "pending";
 }
 
 interface Props {
     catalog: FloorCatalog;
+    active?: {slot: number | null; floorId: string | null};
     idle: boolean;
     localizing: boolean;
     scans: number;
@@ -23,16 +25,22 @@ const actions = {
     restore: "Load saved map",
     rename: "Rename",
     delete: "Delete saved map",
-    new: "Start a blank map"
+    new: "Start a blank map",
+    pin: "Use at startup",
+    unpin: "Clear startup floor"
 };
 
 type Action = keyof typeof actions;
 
-const OpenRobotFloors = ({catalog, idle, localizing, scans}: Props): React.ReactElement => {
+const OpenRobotFloors = ({catalog, active, idle, localizing, scans}: Props): React.ReactElement => {
     const client = useQueryClient();
     const [slot, setSlot] = React.useState(1);
     const [action, setAction] = React.useState<Action>();
     const [name, setName] = React.useState("");
+    const [revision, setRevision] = React.useState<string | null>();
+    const startup = catalog.startup;
+    const hasStartup = !!(startup?.slot || startup?.failed);
+    const protectedSlot = hasStartup && (!startup?.slot || startup.slot === slot);
     const existing = catalog.slots[slot];
     const named = action === "save" || action === "rename";
     const request = useMutation({
@@ -40,6 +48,7 @@ const OpenRobotFloors = ({catalog, idle, localizing, scans}: Props): React.React
             const {data} = await valetudoAPI.post<FloorCatalog>("/robot/wyze/open-robot/floors", {
                 slot: slot,
                 action: command,
+                ...(command === "pin" ? {floorId: revision} : {}),
                 ...(command === "save" || command === "rename" ? {name: name.trim()} : {})
             }, {timeout: 14000});
             return data;
@@ -55,7 +64,11 @@ const OpenRobotFloors = ({catalog, idle, localizing, scans}: Props): React.React
             return true;
         }
         switch (op) {
-            case "save": return !idle || localizing || scans === 0;
+            case "save": return protectedSlot || !idle || localizing || scans === 0;
+            case "delete": return protectedSlot || !existing;
+            case "pin": return !startup || hasStartup || !idle || localizing || !existing ||
+                active?.slot !== slot || !active?.floorId || (action === "pin" && revision !== active.floorId);
+            case "unpin": return !protectedSlot;
             case "new": return !idle;
             case "restore": return !idle || !existing;
             default: return !existing;
@@ -67,6 +80,8 @@ const OpenRobotFloors = ({catalog, idle, localizing, scans}: Props): React.React
         restore: `Load “${existing}”? Unsaved changes will be lost. Place the robot near the saved position. Motion stays blocked while it verifies the map.`,
         rename: `Choose a new name for “${existing}”.`,
         delete: `Permanently delete “${existing}”? The working map will remain unchanged.`,
+        pin: `Load the saved version of “${existing}” at every restart? Place the robot near the saved position. Unsaved changes will be lost on restart. Schedules may run once localization succeeds.`,
+        unpin: "Stop loading a saved map at startup? The next restart will begin with a blank map and no virtual restrictions. Saved floors will remain available.",
         new: "Discard the working map and its virtual restrictions? This leaves saved maps intact. Check the new map before cleaning."
     };
 
@@ -81,12 +96,30 @@ const OpenRobotFloors = ({catalog, idle, localizing, scans}: Props): React.React
                     <MenuItem key={id} value={id}>{id} · {catalog.slots[id] ?? "Empty"}</MenuItem>
                 ))}
             </TextField>
+            {startup && <Typography variant="body2">
+                {startup.slot ? `Startup floor · Slot ${startup.slot}` : "Startup floor · None"}
+                {active?.slot && !localizing && ` · Active save in slot ${active.slot}`}
+            </Typography>}
+            {startup?.failed && <Alert severity="error">
+                Could not verify the startup floor. Clear the startup choice before selecting another.
+            </Alert>}
+            {startup && !hasStartup && (!active?.slot || active.slot !== slot) &&
+                <Typography variant="caption">Load or save this floor before choosing it for startup.</Typography>}
+            {protectedSlot && <Typography variant="caption">
+                Clear the startup choice before overwriting or deleting this floor.
+            </Typography>}
             <Stack direction="row" flexWrap="wrap" useFlexGap spacing={0.5}>
-                {(Object.keys(actions) as Action[]).map(op => (
+                {(Object.keys(actions) as Action[]).filter(op => {
+                    if (op === "pin") {
+                        return !!startup && !hasStartup;
+                    }
+                    return op !== "unpin" || hasStartup;
+                }).map(op => (
                     <Button key={op} size="small" disabled={disabled(op)}
                         color={op === "delete" ? "error" : "primary"}
                         onClick={() => {
                             setName(existing ?? `Floor ${slot}`);
+                            setRevision(active?.floorId);
                             setAction(op);
                         }}>
                         {actions[op]}

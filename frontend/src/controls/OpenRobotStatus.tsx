@@ -31,7 +31,8 @@ type Report = null | {stale: true} | {
         quietActive: boolean;
         localMinute: number | null;
     };
-    timer?: {fan: string | null};
+    timer?: {fan: string | null; slot: number | null; floorId: string | null};
+    recoveryRequired?: boolean;
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -91,7 +92,8 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         prefs?.storage === "error" && "Could not save settings · Retrying",
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
-        data.localizing && "Verifying saved map · motion blocked",
+        data.recoveryRequired && "Map verification stopped · Motion blocked · Reload a saved floor or start a blank map",
+        !data.recoveryRequired && data.localizing && "Verifying saved map · Motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
         dock?.stage === "failed" && "Docking failed · Check the path and dock before retrying",
@@ -126,7 +128,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {" · "}{Math.floor(job.toolSeconds / 60)}m {job.toolSeconds % 60}s of brush use
             </Typography>}
             {warnings.length > 0 && (
-                <Alert severity={data.cliffOrDrop || data.motionFault || battery?.level === "blocked" ? "error" : "warning"}>
+                <Alert severity={data.recoveryRequired || data.cliffOrDrop || data.motionFault || battery?.level === "blocked" ? "error" : "warning"}>
                     {warnings.join(" · ")}
                 </Alert>
             )}
@@ -166,7 +168,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     Saved floors
                 </Box>
                 <OpenRobotFloors catalog={data.floors} idle={!!data.idle}
-                    localizing={!!data.localizing} scans={data.scans}/>
+                    active={data.timer} localizing={!!data.localizing} scans={data.scans}/>
             </Box>}
         </Stack>
     );

@@ -28,6 +28,17 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
+    const reportWithStartup = (startup, backend = "simulated") => decode({
+        backend: backend, idle: true, localizing: true, recoveryRequired: true,
+        floors: {slots: {}, requestId: null, result: "idle", startup: startup}
+    });
+    const failed = {slot: 3, failed: true};
+    assert.deepEqual(reportWithStartup(failed).floors.startup, failed);
+    assert.equal(reportWithStartup(failed).recoveryRequired, true);
+    assert.equal(reportWithStartup(failed, "compatibility").floors.startup, undefined);
+    for (const malformed of [{slot: 0, failed: false}, {slot: 6, failed: false}, {slot: 2, failed: 1}]) {
+        assert.equal(reportWithStartup(malformed).floors.startup, undefined);
+    }
     const mission = {kind: "clean", paused: false, toolSeconds: 70, cleanedCm2: 12345,
         waypointsDone: 3, waypointsTotal: 7};
     assert.deepEqual(decode({idle: false, mission: {...mission, extra: 0}}).mission, mission);
@@ -173,6 +184,8 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     const saved = await saving;
     assert.equal(saved.result, "ok");
     assert.deepEqual(saved.slots, {2: "Upper"});
+    assert.equal(saved.startup, undefined);
+    await assert.rejects(floor({action: "unpin", slot: 2}), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
     assert.equal((await floor({action: "rename", slot: 2, name: "Top"})).slots[2], "Top");
     await robot.capabilities.MapResetCapability.reset();
     assert.equal(status().floors.slots[2], "Top");
@@ -642,6 +655,16 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     assert.equal(saved.timer.slot, 1);
     assert.match(saved.timer.floorId, /^[a-f0-9]{32}$/u);
     await api("timers", {...timer, enabled: true}, "POST", 409);
+    const floors = "robot/wyze/open-robot/floors";
+    assert.deepEqual(saved.floors.startup, {slot: null, failed: false});
+    const pin = {action: "pin", slot: 1, floorId: saved.timer.floorId};
+    await api(floors, {...pin, floorId: "0".repeat(32)}, "POST", 409);
+    assert.deepEqual((await api(floors, pin, "POST")).startup, {slot: 1, failed: false});
+    await api(floors, {action: "delete", slot: 1}, "POST", 409);
+    await api(floors, {action: "save", slot: 1, name: "Changed"}, "POST", 409);
+    await api(floors, {action: "unpin", slot: 2}, "POST", 409);
+    const unpinned = await api(floors, {action: "unpin", slot: 1}, "POST");
+    assert.deepEqual(unpinned.startup, {slot: null, failed: false});
     const displayed = (await api("timers/properties")).openRobot;
     const tick = new Date(Date.now() - 10);
     await api("timers", {
