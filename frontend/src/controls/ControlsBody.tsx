@@ -7,6 +7,7 @@ import {useCapabilitiesSupported} from "../CapabilitiesProvider";
 import BasicControls from "./BasicControls";
 import PresetSelectionControl from "./PresetSelection";
 import RobotStatus from "./RobotStatus";
+import OpenRobotStatus from "./OpenRobotStatus";
 import Dock from "./Dock";
 import CurrentStatistics from "./CurrentStatistics";
 import Attachments from "./Attachments";
@@ -45,6 +46,7 @@ const ControlsBody = (): React.ReactElement => {
             {basicControls && <BasicControls />}
 
             <RobotStatus />
+            {robotInformation?.manufacturer === "Wyze" && robotInformation.modelName === "WVCR200S" && <OpenRobotStatus/>}
 
             {operationMode && (
                 <PresetSelectionControl

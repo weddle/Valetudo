@@ -13,6 +13,8 @@ const { CURRENT_POSITION_COMMAND } = require('../features/maps/current-position.
 const { NativeScheduleBridge, buildNativeScheduleCommand, isNativeScheduleCommand } = require('../features/native-scheduling/index.cjs');
 const { MAX_COMPRESSED_MAP_BYTES } = require('./ObservationStore');
 
+const OpenRobot = require('./OpenRobotStatus');
+
 const APP_ALIVE = Object.freeze({ cmd: 'app_alive' });
 const GET_STATUS = Object.freeze({ cmd: 'get_status' });
 const MAP_PREVIEW_INTERVAL_MS = 3000; // Limit overlapping uncorrelated native classification latches.
@@ -130,6 +132,10 @@ class RuntimeController extends EventEmitter {
             this.#maskedMaintenance = {source: snapshot, value: Object.freeze({...snapshot, current: null})};
         }
         return this.#maskedMaintenance.value;
+    }
+
+    openRobotSnapshot() {
+        return OpenRobot.current(this.#session, performance.now());
     }
 
     preferenceSnapshot() { return this.#preferences; }
@@ -556,6 +562,13 @@ class RuntimeController extends EventEmitter {
 
     #onFrame(s, frame) {
         if (this.#session !== s || s.phase === 'closing') return;
+        if (frame?.selector === OpenRobot.SELECTOR) {
+            const report = OpenRobot.decode(frame.payload);
+            if (report || s.openRobot) {
+                s.openRobot = {report, until: performance.now() + OpenRobot.MAX_AGE_MS};
+            }
+            return;
+        }
         // Map-capture diagnostics and preview classification share selector-17
         // inflation. The inflated slab exists only for this callback.
         let inflatedPreview = frame?.selector === 17 && this.#store.mapCaptureEnabled ? null : undefined;

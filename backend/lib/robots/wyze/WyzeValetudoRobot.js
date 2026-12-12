@@ -104,10 +104,11 @@ function readConsumablesIniMinutes() {
 }
 
 class WyzeConsumableMonitoring extends ConsumableMonitoringCapability {
-    constructor(robot, submit, readMaintenance) {
+    constructor(robot, submit, readMaintenance, readOpenRobot) {
         super({robot});
         this.submit = submit;
         this.readMaintenance = readMaintenance;
+        this.readOpenRobot = readOpenRobot;
     }
     getProperties() {
         return {
@@ -117,7 +118,9 @@ class WyzeConsumableMonitoring extends ConsumableMonitoringCapability {
         };
     }
     async getConsumables() {
-        const iniMinutes = readConsumablesIniMinutes();
+        const openRobot = this.readOpenRobot();
+        if (openRobot?.stale) return [];
+        const iniMinutes = openRobot?.usageMinutes ?? readConsumablesIniMinutes();
         if (iniMinutes) {
             return CONSUMABLE_DEFS.map(d => {
                 const usedMinutes = Math.max(0, Number(iniMinutes[d.part] ?? 0));
@@ -379,7 +382,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             const getGrid = () => this.#controller.activeDisplayGrid?.() ?? null;
             this.registerCapability(new WyzeFanSpeed(this, this.#submit));
             this.registerCapability(new WyzeCarpetMode(this, this.#submit, () => this.#controller.preferenceSnapshot()));
-            this.registerCapability(new WyzeConsumableMonitoring(this, this.#submit, () => this.#controller.maintenanceSnapshot()));
+            this.registerCapability(new WyzeConsumableMonitoring(this, this.#submit, () => this.#controller.maintenanceSnapshot(),
+                () => this.#controller.openRobotSnapshot?.()));
             this.registerCapability(new WyzeLocate({robot: this}));
             this.registerCapability(new WyzeSpeakerTest({robot: this}));
             this.registerCapability(new WyzeMapSegmentation(this, this.#submit));
@@ -415,6 +419,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
     getProperties() { return this.#firmwareVersion === undefined ? {} : {firmwareVersion: this.#firmwareVersion}; }
 
     initModelSpecificWebserverRoutes(app, {pendingHistoryAvailable, speakerDiagnosticAvailable} = {}) {
+        app.get("/api/v2/robot/wyze/open-robot", (_req, res) => {
+            res.set("Cache-Control", "no-store").json(this.#controller.openRobotSnapshot?.() ?? null);
+        });
         mountWyzeExtensionRoutes(app, {submit: async (operation, params) => {
             const allowed = operation === "reconcileNativeBookings" ? this.#bookingPolicy.allowNativeBookingReconciliation :
                 ["deleteNativeBooking", "replaceNativeBooking"].includes(operation) ? this.#bookingPolicy.allowNativeBookingEdits : true;
