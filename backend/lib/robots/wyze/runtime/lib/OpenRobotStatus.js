@@ -258,7 +258,8 @@ function decode(payload) {
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
     const wheelFault = native && ["left", "right", "both", "discontinuity"].includes(r.wheelFault);
     const routeFault = native && r.motionFault && job?.paused && r.idle === false && (job.kind !== "explore" || mapping) &&
-        ["empty", "timeout", "stalled", "targetBlocked", "noPath", "detourBlocked", "frontBlocked"].includes(r.routeFault);
+        ["empty", "timeout", "stalled", "targetBlocked", "noPath", "detourBlocked", "frontBlocked",
+            "rearBlocked", "restricted"].includes(r.routeFault);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,

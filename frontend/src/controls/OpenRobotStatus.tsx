@@ -30,6 +30,8 @@ const routeWarnings = {
     targetBlocked: "The next waypoint is blocked · Check the map and restrictions",
     noPath: "No safe route found · Check for blocked passages",
     detourBlocked: "The robot cannot reach the planned detour safely",
+    rearBlocked: "Cannot back up · Check the space behind the robot and the lidar",
+    restricted: "Map or cleaning boundary reached · Check the robot position and restrictions",
     frontBlocked: "Insufficient clearance ahead · Check the path and front sensor"
 };
 

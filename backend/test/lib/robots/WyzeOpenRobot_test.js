@@ -147,6 +147,9 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
     const blocked = {backend: "simulated", idle: false, mission: {...mission, paused: true},
         motionFault: true, routeFault: "noPath"};
     assert.equal(decode(blocked).routeFault, "noPath");
+    for (const reason of ["restricted", "rearBlocked"]) {
+        assert.equal(decode({...blocked, routeFault: reason}).routeFault, reason);
+    }
     const view = {stage: "travel", floorCm2: 170094, visited: 1, skipped: 0};
     const mapping = {...blocked, mission: {...blocked.mission, kind: "explore"}, exploration: view};
     assert.deepEqual(decode(mapping).exploration, view);
@@ -766,6 +769,29 @@ test("a local mission continues without Valetudo and reconnects with current sta
     await basic.stop();
     await until(() => state()?.value === "idle", "no stop after reconnect");
     assert.deepEqual(chassis().tools, [0, 0, 0]);
+});
+
+test("a blocked bumper escape reports rear clearance and remains paused after release", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 16000
+}, async t => {
+    const {robot, basic, status, until, event, chassis} = await startPair(t, false, true, true);
+    await basic.start();
+    await until(() => status()?.frontFresh && chassis().poweredToolWrites > 0, "cleaning never started");
+    // Introduce the rear obstacle on impact. Pre-impact scans are clear.
+    event("bumper-blocked");
+    await until(() => status()?.routeFault === "rearBlocked", "no rear clearance fault");
+    assert.equal(status().mission.paused, true);
+    const fault = robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"});
+    assert.equal(fault.error.vendorErrorCode, "OPEN_ROBOT_REAR_BLOCKED");
+    const halted = chassis();
+    assert.deepEqual(halted.velocity, [0, 0]);
+    assert.deepEqual(halted.tools, [0, 0, 0]);
+    event("clear");
+    await until(() => status()?.bumper === false && status()?.frontFresh, "no fresh release");
+    assert.equal(chassis().motionCount, halted.motionCount);
+    assert.equal(status().routeFault, "rearBlocked");
+    await basic.stop();
+    await until(() => status()?.idle && !status()?.routeFault, "stop did not clear the fault");
 });
 
 test("a lift cancels cleaning and requires explicit floor recovery after landing", {

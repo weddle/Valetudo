@@ -54,6 +54,12 @@ function errorFor(r) {
     if (r.dock?.stage === "failed" || r.dock?.stage === "blocked") {
         return fault(SUBSYSTEM.DOCK, "DOCK", r.dock.stage === "blocked" ? "Dock departure blocked" : "Docking failed");
     }
+    if (r.routeFault === "rearBlocked") {
+        return fault(SUBSYSTEM.NAVIGATION, "REAR_BLOCKED", "Cannot back up. Check the space behind the robot and the lidar.");
+    }
+    if (r.routeFault === "restricted") {
+        return fault(SUBSYSTEM.NAVIGATION, "RESTRICTED", "Travel stopped at a map or cleaning boundary. Verify the robot position.");
+    }
     if (r.routeFault) {
         return fault(SUBSYSTEM.NAVIGATION, "ROUTE", "Unable to follow the planned route. Check the map and path.");
     }
