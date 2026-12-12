@@ -23,6 +23,24 @@ function validRequestId(value) {
     return typeof value === "string" && /^[a-f0-9]{32}$/u.test(value);
 }
 
+function validReset(request) {
+    return validRequestId(request?.requestId) && [1, 2, 3].includes(request.part) && Object.keys(request).length === 2;
+}
+
+function maintenanceStatus(r) {
+    const value = r.maintenance;
+    const memory = r.usageStorage === "memory";
+    if (!value || !(memory ? value.storage === "memory" : ["saved", "pending", "error"].includes(value.storage))) {
+        return null;
+    }
+    if (value.result === "idle" ? value.requestId !== null || value.part !== null :
+        !validRequestId(value.requestId) || ![1, 2, 3].includes(value.part) ||
+        !(memory ? value.result === "memory" : ["saved", "pending", "error", "unavailable"].includes(value.result))) {
+        return null;
+    }
+    return Object.freeze({storage: value.storage, requestId: value.requestId, part: value.part, result: value.result});
+}
+
 function validLocate(request) {
     return validRequestId(request?.requestId) && Object.keys(request).length === 1;
 }
@@ -275,6 +293,7 @@ function decode(payload) {
     const navigation = native && Navigation.decode(r.navigation);
     const spot = native && Navigation.decodeSpot(r.spot);
     const targets = native && Targets.decode(r.targets);
+    const maintenance = native && maintenanceStatus(r);
     const timer = native && Timer.decode(r.timer);
     const carpet = timer && typeof r.carpet?.enabled === "boolean" && Targets.validRooms(r.carpet.rooms) &&
         r.carpet.rooms.every(id => timer.rooms.includes(id)) &&
@@ -304,6 +323,7 @@ function decode(payload) {
         ...(targets && (!targets.job || (r.idle === false && (job?.kind === "rooms" ||
             (job?.kind === "zones" && !targets.job.ordered)))) ? {targets: targets} : {}),
         ...(timer ? {timer: timer} : {}),
+        ...(maintenance ? {maintenance: maintenance} : {}),
         ...(carpet ? {carpet: Object.freeze({enabled: r.carpet.enabled, rooms: Object.freeze(r.carpet.rooms),
             boostRoom: r.carpet.boostRoom})} : {}),
         ...(timing ? {timing: timing} : {}),
@@ -359,4 +379,4 @@ function current(session, now) {
     return {stale: false, ...session.openRobot.report};
 }
 
-module.exports = {observationKey: observationKey, validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};
+module.exports = {validReset: validReset, observationKey: observationKey, validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};

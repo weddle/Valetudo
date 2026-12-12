@@ -5,7 +5,7 @@ const MUTATIONS = new Set(["openRobotSpot", "openRobotFloor", "resetConsumable",
 const waitForReport = new Set(["openRobotSpot", "openRobotFloor", "readFan", "readCarpet", "readMapMemory", "readQuietHours", "browseSavedMap"]);
 const errors = Object.freeze({ERR_RUNTIME_NATIVE_WRITES_DISABLED: 403, ERR_RUNTIME_BUSY: 409,
     ERR_RUNTIME_DISARMED: 409, ERR_RUNTIME_HAZARD: 409, ERR_RUNTIME_BATTERY: 409, ERR_RUNTIME_DUSTBIN: 409,
-    ERR_RUNTIME_NAVIGATION: 409, ERR_RUNTIME_UNAVAILABLE: 409,
+    ERR_RUNTIME_NAVIGATION: 409, ERR_RUNTIME_UNAVAILABLE: 409, ERR_RUNTIME_STORAGE: 507,
     ERR_RUNTIME_MAP_UNAVAILABLE: 409, ERR_RUNTIME_NOT_CONNECTED: 503, ERR_RUNTIME_DISCONNECTED: 503,
     ERR_RUNTIME_READ_TIMEOUT: 504, ERR_RUNTIME_BOOKING_POLICY: 403, ERR_RUNTIME_BOOKING_REVISION: 409});
 
@@ -72,7 +72,9 @@ function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, doc
                 const typedParams = params(req.body);
                 const receipt = operation === "dock" ? await dock() : await submit(operation, typedParams);
                 const result = operation === "dock" ? {status: receipt.status, operation} : receipt;
-                res.status(result.status === "outcome-unknown" ? 503 : (waitForReport.has(operation) ? 200 : 202)).set("Cache-Control", "no-store").json(result);
+                const confirmed = waitForReport.has(operation) ||
+                    (operation === "resetConsumable" && ["saved", "memory"].includes(result.result));
+                res.status(result.status === "outcome-unknown" ? 503 : (confirmed ? 200 : 202)).set("Cache-Control", "no-store").json(result);
             } catch (err) {
                 const status = errors[err?.code] ?? (err instanceof TypeError || err instanceof RangeError ? 400 : 503);
                 res.sendStatus(status);

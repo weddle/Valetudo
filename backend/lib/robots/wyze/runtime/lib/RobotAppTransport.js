@@ -45,6 +45,9 @@ function permittedCommand(message, allowNativeWrites, bookingPolicy) {
     const exact = (...keys) => Object.keys(message).length === keys.length &&
         keys.every(key => Object.hasOwn(message, key));
     if (message.cmd === 'app_alive' || message.cmd === 'get_status') return exact('cmd');
+    if (message.cmd === 'open_robot_reset') {
+        return allowNativeWrites && exact('cmd', 'request') && OpenRobot.validReset(message.request);
+    }
     if (message.cmd === 'open_robot_locate') {
         return allowNativeWrites && exact('cmd', 'request') && OpenRobot.validLocate(message.request);
     }

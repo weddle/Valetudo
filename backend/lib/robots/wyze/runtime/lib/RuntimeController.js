@@ -68,6 +68,7 @@ class RuntimeController extends EventEmitter {
     #bookings;
     #bookingPolicy;
     #nativeRuntime = false;
+    #confirmedResets = false;
 
     /**
      * @param {object} options
@@ -497,6 +498,27 @@ class RuntimeController extends EventEmitter {
                 'cleanZones'].includes(operation)) && tripOperations.some(k => s.waiters.has(k)))) {
             throw failure('ERR_RUNTIME_BUSY', 'A navigation or floor request is pending');
         }
+        if (operation === 'resetConsumable' && this.#nativeRuntime) {
+            const status = this.openRobotSnapshot();
+            if (!status || status.stale || (this.#confirmedResets && !status.maintenance)) {
+                throw failure('ERR_RUNTIME_UNAVAILABLE', 'Wait for a current consumable report');
+            }
+            if (status.maintenance) {
+                if (status.maintenance.storage === 'error') {
+                    throw failure('ERR_RUNTIME_STORAGE', 'Check the robot storage before resetting a counter');
+                }
+                if (s.busy || s.waiters.has(operation) || status.maintenance.result === 'pending') {
+                    throw failure('ERR_RUNTIME_BUSY', 'A robot write is pending');
+                }
+                if (!('resetType' in message)) throw new TypeError('Expected a supported vacuum consumable');
+                const request = {requestId: randomUUID().replace(/-/g, ''), part: message.resetType};
+                const ack = await this.#read(s, {cmd: 'open_robot_reset', request}, operation, 4500);
+                if (ack.part !== request.part || !['saved', 'memory'].includes(ack.result)) {
+                    throw failure('ERR_RUNTIME_STORAGE', 'Counter reset could not be confirmed on disk. Check the counter before retrying.');
+                }
+                return ack;
+            }
+        }
         if (operation === 'openRobotTargets') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             const ack = await this.#read(s, message, operation, 4500);
@@ -839,6 +861,11 @@ class RuntimeController extends EventEmitter {
             const report = OpenRobot.decode(frame.payload);
             // A stale connection must never fall back to generic timer starts.
             if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
+            if (report?.maintenance) this.#confirmedResets = true;
+            const reset = s.waiters.get('resetConsumable');
+            if (reset && report?.maintenance?.requestId === reset.requestId && report.maintenance.result !== 'pending') {
+                reset.observation.resolve(report.maintenance);
+            }
             const targets = s.waiters.get('openRobotTargets');
             if (targets && report?.targets?.requestId === targets.requestId) {
                 targets.observation.resolve(report.targets);

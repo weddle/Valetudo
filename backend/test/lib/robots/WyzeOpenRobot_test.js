@@ -524,7 +524,7 @@ async function startPair(t, persist = false, armed = true, local = false) {
         "s.sendto(b'status', sys.argv[1])",
         "print(s.recv(4096).decode())"
     ].join("\n"), join(dir, "sim.sock")], {timeout: 2000, encoding: "utf8"}));
-    return {basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until, event: event, chassis: chassis};
+    return {dir: dir, basic: basic, robot: robot, controller: controller, mode: mode, status: status, until: until, event: event, chassis: chassis};
 }
 
 test("midnight quiet hours require an explicit Open Robot capability", () => {
@@ -1139,6 +1139,46 @@ test("Native mapping reports observed floor and stops after inspecting an open r
     assert.equal(stopped.poweredToolWrites, 0);
     assert.ok(stopped.motionCount > 0);
     assert.deepEqual(stopped.velocity, [0, 0]);
+});
+
+test("native consumable reset requires confirmation for the selected part and reports storage failures", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 14000
+}, async t => {
+    const {robot, controller, dir, status, until, chassis} = await startPair(t, true, false, true);
+    const cap = robot.capabilities.ConsumableMonitoringCapability;
+    const [main, side, filter] = await cap.getConsumables();
+    const file = join(dir, "state", "consumables-v1.json");
+    assert.equal(status().maintenance.storage, "saved");
+    assert.equal(fs.existsSync(file), false);
+    const first = cap.resetConsumable(main.type, main.subType);
+    await assert.rejects(cap.resetConsumable(side.type, side.subType), {code: "ERR_RUNTIME_BUSY"});
+    await first;
+    assert.equal(JSON.parse(fs.readFileSync(file)).main_brush.secs, 0);
+    assert.equal(status().maintenance.result, "saved");
+    assert.equal(status().maintenance.part, 1);
+    const id = status().maintenance.requestId;
+    // A directory cannot be replaced by the regular staging file.
+    fs.renameSync(file, file + ".original");
+    fs.mkdirSync(file);
+    await assert.rejects(cap.resetConsumable(filter.type, filter.subType), {code: "ERR_RUNTIME_STORAGE"});
+    await until(() => status()?.maintenance?.storage === "error", "missing storage failure");
+    assert.notEqual(status().maintenance.requestId, id);
+    assert.equal(status().maintenance.part, 3);
+    assert.equal(status().maintenance.result, "error");
+    await assert.rejects(controller.submit("resetConsumable", {part: "side_brush"}), {code: "ERR_RUNTIME_STORAGE"});
+    assert.equal(chassis().motionCount, 0);
+    fs.rmdirSync(file);
+});
+
+test("native consumable reset can confirm a session-only counter", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 8000
+}, async t => {
+    const {controller, status} = await startPair(t, false, false, true);
+    const ack = await controller.submit("resetConsumable", {part: "side_brush"});
+    assert.equal(ack.result, "memory");
+    assert.equal(ack.storage, "memory");
+    assert.equal(ack.part, 2);
+    assert.deepEqual(status().maintenance, ack);
 });
 
 test("Wyze Carpet Mode follows the confirmed floor and changes the simulated blower", {

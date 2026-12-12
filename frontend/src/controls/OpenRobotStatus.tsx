@@ -167,6 +167,7 @@ type Report = null | {stale: true} | {
     odom: Pose;
     mapExport: string;
     usageStorage: "directory" | "memory";
+    maintenance?: {storage: "memory" | "saved" | "pending" | "error"};
 };
 
 const coordinates = ([x, y, yaw]: Pose) =>
@@ -248,6 +249,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
         battery?.level === "reserve" && "Battery reserve · Only return to dock is available",
         data.statistics?.storage === "error" && "Could not save cleaning history · Retrying",
         data.statistics?.storage === "unreadable" && "Cleaning history unreadable · Only this session is shown",
+        data.maintenance?.storage === "error" && "Could not save consumable counters · Retrying",
         prefs?.storage === "error" && "Could not save settings · Retrying",
         prefs && prefs.fan !== prefs.controllerFan && "Fan change pending",
         prefs?.quietEnabled && prefs.localMinute === null && "Robot clock unavailable · Prompts muted",
@@ -377,7 +379,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 </Typography>}
                 <Typography variant="body2">Map export · {data.mapExport}</Typography>
                 <Typography variant="body2">
-                    Consumable estimates · {data.usageStorage === "memory" ? "This session" : "Local file configured"}
+                    Consumable estimates · {data.maintenance ?
+                        {memory: "This session", saved: "Saved locally", pending: "Unsaved changes", error: "Save failed"}[data.maintenance.storage] :
+                        data.usageStorage === "memory" ? "This session" : "Local file configured"}
                 </Typography>
             </Box>
             {data.floors && <Box component="details" sx={{fontSize: "0.875rem"}}>
