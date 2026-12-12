@@ -426,6 +426,50 @@ test("midnight quiet hours require an explicit Open Robot capability", () => {
     assert.equal(isMaintenanceCommand({...command, end_time: 0}, {allowNativeWrites: true}), false);
 });
 
+test("Spot cleaning accepts only an owner request with no configurable target", () => {
+    const nav = require("../../../lib/robots/wyze/runtime/lib/OpenRobotNavigation");
+    const request = {requestId: "d".repeat(32), ticket: "0".repeat(16), floorId: null, resume: false};
+    assert.equal(nav.validSpot(request), true);
+    for (const change of [{resume: 1}, {target: [0, 0]}, {floorId: ""}, {ticket: "0"}, {requestId: null}]) {
+        assert.equal(nav.validSpot({...request, ...change}), false);
+    }
+    const receipt = {requestId: request.requestId, result: "started", mapped: true, center: [0, -2]};
+    assert.deepEqual(nav.decodeSpot(receipt), receipt);
+    for (const change of [{requestId: ""}, {center: [1]}, {center: [0, NaN]}, {mapped: false}, {result: "play"}]) {
+        assert.equal(nav.decodeSpot({...receipt, ...change}), null);
+    }
+});
+
+test("Spot cleaning preserves its center across pause and releases tools on return", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 18000
+}, async t => {
+    const {controller, robot, basic, status, until, chassis, mode} = await startPair(t, false, true, true);
+    const spot = () => controller.submit("openRobotSpot");
+    await assert.rejects(spot(), {code: "ERR_RUNTIME_UNAVAILABLE"});
+    await robot.capabilities.MappingPassCapability.startMapping();
+    await until(() => status()?.spot?.mapped && status()?.scans >= 3, "no floor");
+    await basic.stop();
+    await until(() => status()?.idle && status()?.timer?.ticket, "no idle ticket");
+    const started = await spot();
+    await mode(7);
+    await until(() => status()?.mission?.kind === "spot" && status()?.mission?.cleanedCm2 > 0, "no spot clean");
+    assert.equal(robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"}).flag, "spot");
+    assert.ok(chassis().poweredToolWrites > 0);
+    await basic.pause();
+    await mode(9);
+    await until(() => status()?.mission?.paused && status().timer?.ticket, "no pause");
+    assert.deepEqual(chassis().tools, [0, 0, 0]);
+    await assert.rejects(spot(), {code: "ERR_RUNTIME_UNAVAILABLE"});
+    await assert.rejects(robot.capabilities.MappingPassCapability.startMapping(), {code: "ERR_RUNTIME_BUSY"});
+    await basic.start();
+    await mode(7);
+    assert.deepEqual(status().spot.center, started.center);
+    await basic.home();
+    await until(() => status()?.mission?.kind === "return" && status().spot.center === null, "no return");
+    assert.deepEqual(chassis().tools, [0, 0, 0]);
+    await basic.stop();
+});
+
 test("Go To validates the display window and exact request and receipt shapes", () => {
     const nav = require("../../../lib/robots/wyze/runtime/lib/OpenRobotNavigation");
     const grid = {minX: -2, minY: -1, maxX: 2, maxY: 3, resolution: 0.05, width: 80, height: 80};
@@ -544,8 +588,9 @@ test("Go To cancels the target on battery diversion", {
 test("native disarmed controls refuse travel while retaining stop and non-motion features", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 12000
 }, async t => {
-    const {robot, basic, status} = await startPair(t, false, false, true);
+    const {robot, basic, status, controller} = await startPair(t, false, false, true);
     const disarmed = {code: "ERR_RUNTIME_DISARMED"};
+    await assert.rejects(controller.submit("openRobotSpot"), disarmed);
     await assert.rejects(basic.start(), disarmed);
     await assert.rejects(basic.home(), disarmed);
     await assert.rejects(robot.capabilities.GoToLocationCapability.goTo({coordinates: {x: 0, y: 0}}), disarmed);
@@ -959,6 +1004,9 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
         assert.ok(capabilities.includes(name + "Capability"), "missing " + name);
     }
     const first = await untilStatus(s => s.idle && s.backend === "simulated");
+    const spot = "robot/wyze/open-robot/spot";
+    await api(spot, {center: [0, 0]}, "POST", 400);
+    await api(spot, {}, "POST", 409);
     assert.deepEqual(first.floors.slots, {});
     const caps = "robot/capabilities/";
     const basic = action => api(caps + "BasicControlCapability", {action: action});
@@ -998,6 +1046,11 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     await basic("stop");
     const stopped = await untilStatus(s => s.idle && s.navigation?.outcome === "cancelled");
     assert.deepEqual(stopped.statistics, finished.statistics);
+    assert.equal((await api(spot, {}, "POST")).result, "started");
+    await untilStatus(s => s.mission?.kind === "spot" && s.spot?.center);
+    await api(spot, {}, "POST", 409);
+    await basic("stop");
+    await untilStatus(s => s.idle && s.timer?.ticket && !s.spot.center);
     const timerProps = await api("timers/properties");
     assert.ok(timerProps.supportedActions.includes("full_cleanup"));
     assert.ok(timerProps.supportedActions.includes("segment_cleanup"));

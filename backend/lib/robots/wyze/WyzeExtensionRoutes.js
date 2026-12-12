@@ -1,9 +1,11 @@
 "use strict";
 
 const BASE = "/api/v2/robot/wyze";
-const MUTATIONS = new Set(["openRobotFloor", "resetConsumable", "writeQuietHours"]);
-const waitForReport = new Set(["openRobotFloor", "readFan", "readCarpet", "readMapMemory", "readQuietHours", "browseSavedMap"]);
+const MUTATIONS = new Set(["openRobotSpot", "openRobotFloor", "resetConsumable", "writeQuietHours"]);
+const waitForReport = new Set(["openRobotSpot", "openRobotFloor", "readFan", "readCarpet", "readMapMemory", "readQuietHours", "browseSavedMap"]);
 const errors = Object.freeze({ERR_RUNTIME_NATIVE_WRITES_DISABLED: 403, ERR_RUNTIME_BUSY: 409,
+    ERR_RUNTIME_DISARMED: 409, ERR_RUNTIME_HAZARD: 409, ERR_RUNTIME_BATTERY: 409, ERR_RUNTIME_DUSTBIN: 409,
+    ERR_RUNTIME_NAVIGATION: 409, ERR_RUNTIME_UNAVAILABLE: 409,
     ERR_RUNTIME_MAP_UNAVAILABLE: 409, ERR_RUNTIME_NOT_CONNECTED: 503, ERR_RUNTIME_DISCONNECTED: 503,
     ERR_RUNTIME_READ_TIMEOUT: 504, ERR_RUNTIME_BOOKING_POLICY: 403, ERR_RUNTIME_BOOKING_REVISION: 409});
 
@@ -19,7 +21,7 @@ function isLoopback(req) {
 
 // Compose after authentication, same-origin admission and the bounded body parser.
 // Each route has a fixed typed operation; nothing translates a client name to cmd.
-function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, dock, nativeAppointments, positionSnapshot, pendingHistoryAvailable, speakerDiagnosticAvailable}) {
+function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, dock, spot = false, nativeAppointments, positionSnapshot, pendingHistoryAvailable, speakerDiagnosticAvailable}) {
     /** @type {Array<["put"|"post", string, string, ((body: object) => unknown)?]>} */
     const routes = [
         ["post", "/open-robot/floors", "openRobotFloor"],
@@ -42,6 +44,7 @@ function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, doc
         res.set("Cache-Control", "no-store").json(nativeAppointments());
     });
     if (dock) routes.push(["post", "/dock", "dock", noParams]);
+    if (spot) routes.push(["post", "/open-robot/spot", "openRobotSpot", noParams]);
     if (positionSnapshot) {
         const path = BASE + "/position";
         app.get(path, (req, res) => {

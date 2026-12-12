@@ -42,4 +42,19 @@ function start(grid, coordinates) {
     };
 }
 
-module.exports = {decode: decode, validRequest: validRequest, start: start};
+function decodeSpot(r) {
+    if (!["idle", "expired", "map", "blocked", "started"].includes(r?.result) ||
+        !(r.result === "idle" ? r.requestId === null : id(r.requestId)) ||
+        typeof r.mapped !== "boolean" || !(r.center === null || (r.mapped && vector(r.center, 2)))) {
+        return null;
+    }
+    return Object.freeze({requestId: r.requestId, result: r.result, mapped: r.mapped,
+        center: r.center && Object.freeze(r.center)});
+}
+
+function validSpot(r) {
+    return id(r?.requestId) && Object.keys(r).length === 4 && (r.floorId === null || id(r.floorId)) &&
+        typeof r.ticket === "string" && /^[0-9a-f]{16}$/u.test(r.ticket) && typeof r.resume === "boolean";
+}
+
+module.exports = {decode: decode, validRequest: validRequest, start: start, decodeSpot: decodeSpot, validSpot: validSpot};

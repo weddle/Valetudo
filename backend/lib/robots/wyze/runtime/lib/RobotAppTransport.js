@@ -47,6 +47,9 @@ function permittedCommand(message, allowNativeWrites, bookingPolicy) {
     if (message.cmd === 'open_robot_locate') {
         return allowNativeWrites && exact('cmd', 'request') && OpenRobot.validLocate(message.request);
     }
+    if (message.cmd === 'open_robot_spot') {
+        return allowNativeWrites && exact('cmd', 'request') && Navigation.validSpot(message.request);
+    }
     if (message.cmd === 'open_robot_goto') {
         return allowNativeWrites && exact('cmd', 'request') && Navigation.validRequest(message.request);
     }

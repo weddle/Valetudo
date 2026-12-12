@@ -512,15 +512,17 @@ class WyzeValetudoRobot extends ValetudoRobot {
      * @param {(req: object) => boolean} [options.speakerDiagnosticAvailable]
      */
     initModelSpecificWebserverRoutes(app, {pendingHistoryAvailable, speakerDiagnosticAvailable} = {}) {
+        const spot = this.#localRuntime && this.#allowNativeWrites;
         app.get("/api/v2/robot/wyze/open-robot", (_req, res) => {
-            res.set("Cache-Control", "no-store").json(this.#controller.openRobotSnapshot?.() ?? null);
+            const report = this.#controller.openRobotSnapshot?.();
+            res.set("Cache-Control", "no-store").json(report?.spot && !spot ? {...report, spot: undefined} : report ?? null);
         });
         mountWyzeExtensionRoutes(app, {submit: async (operation, params) => {
             const allowed = operation === "reconcileNativeBookings" ? this.#bookingPolicy.allowNativeBookingReconciliation :
                 ["deleteNativeBooking", "replaceNativeBooking"].includes(operation) ? this.#bookingPolicy.allowNativeBookingEdits : true;
             if (!allowed) throw Object.assign(new Error("Native appointment operation is disabled"), {code: "ERR_RUNTIME_BOOKING_POLICY"});
             return this.#submit(operation, params);
-        }, allowNativeWrites: this.#allowNativeWrites, pendingHistoryAvailable, speakerDiagnosticAvailable,
+        }, allowNativeWrites: this.#allowNativeWrites, spot, pendingHistoryAvailable, speakerDiagnosticAvailable,
             positionSnapshot: this.#mapCapture ? () => this.#controller.positionSnapshot() : undefined,
             nativeAppointments: () => {
                 const snapshot = this.#controller.nativeBookingSnapshot();
@@ -624,14 +626,17 @@ class WyzeValetudoRobot extends ValetudoRobot {
             ...observationMeta(status), grade: "cache", faultCode: faultRaw,
             reportedCharge: charge, batteryFull: "unknown"
         } : {session, grade: "unknown", sourceFreshness: "unverified"};
-        const statusKey = JSON.stringify([stateMeta, value, battery, coldOrUnseeded]);
+        const spot = this.#localRuntime && [7, 9].includes(rawMode) &&
+            this.#controller.openRobotSnapshot?.()?.mission?.kind === "spot";
+        const statusKey = JSON.stringify([stateMeta, value, battery, coldOrUnseeded, spot]);
         const stateChanged = this.#statusKey !== statusKey;
         if (stateChanged) {
             this.#statusKey = statusKey;
             this.state.metaData.wyzeObservation = stateMeta;
             this.#setAttribute(StatusStateAttribute, value === undefined ? null :
                 new StatusStateAttribute({value, metaData: {...stateMeta},
-                    flag: value === VALUE.MOVING ? StatusStateAttribute.FLAG.TARGET : StatusStateAttribute.FLAG.NONE}));
+                    flag: spot ? StatusStateAttribute.FLAG.SPOT :
+                        value === VALUE.MOVING ? StatusStateAttribute.FLAG.TARGET : StatusStateAttribute.FLAG.NONE}));
             this.#setAttribute(BatteryStateAttribute, coldOrUnseeded || battery === undefined ? null :
                 new BatteryStateAttribute({level: battery, metaData: {...stateMeta},
                     flag: charge === 1 ? BatteryStateAttribute.FLAG.CHARGING : BatteryStateAttribute.FLAG.NONE}));

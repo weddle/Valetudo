@@ -1,6 +1,7 @@
 import React from "react";
-import {Alert, Box, Stack, Typography} from "@mui/material";
-import {useQuery} from "@tanstack/react-query";
+import {Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText,
+    DialogTitle, Stack, Typography} from "@mui/material";
+import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {OpenRobotHistory, valetudoAPI} from "../api";
 
 import OpenRobotFloors, {FloorCatalog} from "./OpenRobotFloors";
@@ -8,7 +9,7 @@ import OpenRobotFloors, {FloorCatalog} from "./OpenRobotFloors";
 type Pose = [number, number, number];
 const missionNames = {
     idle: "Idle", clean: "Whole-home cleaning", rooms: "Room cleaning", zones: "Zone cleaning",
-    explore: "Mapping", return: "Returning to dock", goto: "Going to destination"
+    explore: "Mapping", return: "Returning to dock", goto: "Going to destination", spot: "Spot cleaning"
 };
 
 const wheelWarnings = {
@@ -59,7 +60,8 @@ type Report = null | {stale: true} | {
         quietActive: boolean;
         localMinute: number | null;
     };
-    timer?: {fan: string | null; slot: number | null; floorId: string | null};
+    timer?: {fan: string | null; slot: number | null; floorId: string | null; ticket: string | null};
+    spot?: {mapped: boolean};
     recoveryRequired?: boolean;
     statistics?: OpenRobotHistory & {count: number};
     navigation?: {target: [number, number] | null; outcome: "arrived" | "cancelled" | null};
@@ -93,6 +95,49 @@ const coordinates = ([x, y, yaw]: Pose) =>
 
 const clock = (minutes: number) =>
     [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, "0")).join(":");
+
+const SpotClean = ({ready}: {ready: boolean}): React.ReactElement => {
+    const [confirm, setConfirm] = React.useState(false);
+    const client = useQueryClient();
+    const start = useMutation({
+        mutationFn: () => valetudoAPI.post("/robot/wyze/open-robot/spot", {}, {timeout: 6500}),
+        retry: false,
+        // Never defer a start until the browser comes back online.
+        networkMode: "always",
+        onSettled: () => client.invalidateQueries({queryKey: ["wyze_open_robot"]})
+    });
+    React.useEffect(() => {
+        if (!ready) {
+            setConfirm(false);
+        }
+    }, [ready]);
+    return (
+        <Box>
+            <Button disabled={!ready || start.isPending} onClick={() => setConfirm(true)} variant="outlined" size="small">
+                Spot clean
+            </Button>
+            {start.isError && <Alert severity="warning">
+                Spot cleaning could not be confirmed. Check the robot status before trying again.
+            </Alert>}
+            <Dialog open={confirm} onClose={() => setConfirm(false)}>
+                <DialogTitle>Start spot cleaning?</DialogTitle>
+                <DialogContent>
+                    <DialogContentText>
+                        The robot will clean a 1.2 m square around its current position and stop there.
+                        Keep the area clear. Low battery can trigger a return to the dock.
+                    </DialogContentText>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setConfirm(false)}>Cancel</Button>
+                    <Button disabled={!ready || start.isPending} onClick={() => {
+                        setConfirm(false);
+                        start.mutate();
+                    }}>Start cleaning</Button>
+                </DialogActions>
+            </Dialog>
+        </Box>
+    );
+};
 
 /** Latest advisory report. Actual interlocks and command expiry live on the robot. */
 const OpenRobotStatus = (): React.ReactElement | null => {
@@ -151,9 +196,16 @@ const OpenRobotStatus = (): React.ReactElement | null => {
             </Typography>
             {job && <Typography variant="body2">
                 {missionNames[job.kind]}{job.paused && " · Paused"}
-                {job.waypointsTotal > 0 && ["clean", "zones", "rooms"].includes(job.kind) &&
+                {job.waypointsTotal > 0 && ["clean", "zones", "rooms", "spot"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
             </Typography>}
+            {job?.kind === "idle" && data.spot && (
+                <SpotClean key={data.timer?.floorId ?? "working"} ready={!!(data.spot.mapped && data.armed &&
+                    data.telemetryFresh && data.dustbinInstalled && !data.localizing && data.timer?.ticket &&
+                    dock?.contact === false && data.floors?.result !== "pending" && battery?.level === "normal")} />
+            )}
+            {job?.kind === "idle" && data.spot && (!data.spot.mapped || dock?.contact) &&
+                <Typography variant="caption">Spot cleaning requires a mapped floor and an undocked robot.</Typography>}
             {job?.kind === "goto" && data.navigation?.target && <Typography variant="body2">
                 Destination · {Math.hypot(data.navigation.target[0] - data.pose[0],
                     data.navigation.target[1] - data.pose[1]).toFixed(2)} m away · Cleaning tools off

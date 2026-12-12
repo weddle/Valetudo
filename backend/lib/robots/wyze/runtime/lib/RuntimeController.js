@@ -17,6 +17,7 @@ const { MAX_COMPRESSED_MAP_BYTES } = require('./ObservationStore');
 const OpenRobot = require('./OpenRobotStatus');
 const Timer = require('./OpenRobotTimer');
 const Navigation = require('./OpenRobotNavigation');
+const tripOperations = ['openRobotGoTo', 'openRobotResumeGoTo', 'openRobotSpot', 'openRobotResumeSpot'];
 
 const APP_ALIVE = Object.freeze({ cmd: 'app_alive' });
 const GET_STATUS = Object.freeze({ cmd: 'get_status' });
@@ -345,6 +346,25 @@ class RuntimeController extends EventEmitter {
                 message = {cmd: 'open_robot_locate', request: {requestId: randomUUID().replace(/-/g, '')}};
                 break;
             }
+            case 'openRobotSpot':
+            case 'openRobotResumeSpot': {
+                nativeWrite = true;
+                if (params !== undefined) throw new TypeError('Spot cleaning takes no parameters');
+                this.#checkMotion(false);
+                const current = this.openRobotSnapshot();
+                const resume = operation === 'openRobotResumeSpot';
+                if (!current?.spot?.mapped || !current.timer?.ticket || current.dock?.contact !== false ||
+                    current.floors?.result === 'pending' || (resume ?
+                        !current.mission?.paused || current.mission.kind !== 'spot' || !current.spot.center :
+                        !current.idle || current.mission?.kind !== 'idle')) {
+                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Spot cleaning requires a ready, undocked robot on mapped floor');
+                }
+                const request = {requestId: randomUUID().replace(/-/g, ''), ticket: current.timer.ticket,
+                    floorId: current.timer.floorId, resume};
+                if (!Navigation.validSpot(request)) throw new TypeError('Invalid spot clean request');
+                message = {cmd: 'open_robot_spot', request};
+                break;
+            }
             case 'openRobotGoTo':
             case 'openRobotResumeGoTo': {
                 nativeWrite = true;
@@ -353,9 +373,6 @@ class RuntimeController extends EventEmitter {
                 if (!current?.navigation || !current.timer?.ticket || current.dock?.contact !== false ||
                     current.floors?.result === 'pending') {
                     throw failure('ERR_RUNTIME_UNAVAILABLE', 'Go To requires a ready, undocked robot and a current floor');
-                }
-                if (['openRobotGoTo', 'openRobotResumeGoTo', 'openRobotTimer', 'openRobotFloor'].some(k => s.waiters.has(k))) {
-                    throw failure('ERR_RUNTIME_BUSY', 'A navigation or floor request is pending');
                 }
                 const resume = operation === 'openRobotResumeGoTo';
                 if (resume ? (params !== undefined || !current.mission?.paused || current.mission.kind !== 'goto' ||
@@ -434,13 +451,20 @@ class RuntimeController extends EventEmitter {
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
         if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) {
             this.#checkMotion(false);
-            if (this.openRobotSnapshot()?.mission?.kind === 'goto') {
-                throw failure('ERR_RUNTIME_BUSY', 'Stop Go To before starting a new task');
+            if (['spot', 'goto'].includes(this.openRobotSnapshot()?.mission?.kind)) {
+                throw failure('ERR_RUNTIME_BUSY', 'Stop the current task before starting a new one');
             }
         }
-        if (['openRobotFloor', 'openRobotTimer'].includes(operation) &&
-            (s.waiters.has('openRobotGoTo') || s.waiters.has('openRobotResumeGoTo'))) {
-            throw failure('ERR_RUNTIME_BUSY', 'Go To request pending');
+        if ((tripOperations.includes(operation) && (s.waiters.has('openRobotTimer') || s.waiters.has('openRobotFloor'))) ||
+            ((tripOperations.includes(operation) || ['openRobotFloor', 'openRobotTimer', 'mappingPass', 'cleanRooms',
+                'cleanZones'].includes(operation)) && tripOperations.some(k => s.waiters.has(k)))) {
+            throw failure('ERR_RUNTIME_BUSY', 'A navigation or floor request is pending');
+        }
+        if (operation === 'openRobotSpot' || operation === 'openRobotResumeSpot') {
+            if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
+            const ack = await this.#read(s, message, operation, 4500);
+            if (ack.result !== 'started') throw failure('ERR_RUNTIME_NAVIGATION', 'Spot cleaning refused: ' + ack.result);
+            return ack;
         }
         if (operation === 'openRobotGoTo' || operation === 'openRobotResumeGoTo') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
@@ -650,6 +674,14 @@ class RuntimeController extends EventEmitter {
         }
         if (action === 'start' || action === 'resume') {
             const job = this.openRobotSnapshot()?.mission;
+            if (tripOperations.some(k => s.waiters.has(k))) {
+                throw failure('ERR_RUNTIME_BUSY', 'A navigation request is pending');
+            }
+            if (job?.kind === 'spot') {
+                if (!job.paused) throw failure('ERR_RUNTIME_BUSY', 'Spot cleaning already running');
+                await this.submit('openRobotResumeSpot');
+                return Object.freeze({status: 'sent-unconfirmed', action});
+            }
             if (job?.kind === 'goto') {
                 if (!job.paused) throw failure('ERR_RUNTIME_BUSY', 'Go To already running');
                 await this.submit('openRobotResumeGoTo');
@@ -764,6 +796,10 @@ class RuntimeController extends EventEmitter {
             const report = OpenRobot.decode(frame.payload);
             // A stale connection must never fall back to generic timer starts.
             if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
+            const spot = s.waiters.get('openRobotSpot') ?? s.waiters.get('openRobotResumeSpot');
+            if (spot && report?.spot?.requestId === spot.requestId) {
+                spot.observation.resolve(report.spot);
+            }
             const point = s.waiters.get('openRobotGoTo') ?? s.waiters.get('openRobotResumeGoTo');
             if (point && report?.navigation?.requestId === point.requestId) {
                 point.observation.resolve(report.navigation);
@@ -782,6 +818,7 @@ class RuntimeController extends EventEmitter {
             }
             if (report || s.openRobot) {
                 const previous = s.openRobot?.report?.navigation?.target;
+                const wasSpot = !!s.openRobot?.report?.spot?.center;
                 const next = report?.navigation?.target;
                 s.openRobot = {report, receivedAt: Date.now(), until: performance.now() + OpenRobot.MAX_AGE_MS};
                 clearTimeout(s.targetExpiry);
@@ -791,7 +828,8 @@ class RuntimeController extends EventEmitter {
                     }, OpenRobot.MAX_AGE_MS + 1);
                     s.targetExpiry.unref();
                 }
-                if (s.phase === 'connected' && (previous?.[0] !== next?.[0] || previous?.[1] !== next?.[1])) {
+                if (s.phase === 'connected' && (previous?.[0] !== next?.[0] || previous?.[1] !== next?.[1] ||
+                    wasSpot !== !!report?.spot?.center)) {
                     this.emit('observation', this.snapshot());
                 }
             }
