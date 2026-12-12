@@ -44,7 +44,10 @@ const COMMISSION_READS = new Set(['app_alive', 'get_status', 'get_current_positi
 function permittedCommand(message, allowNativeWrites, bookingPolicy) {
     const exact = (...keys) => Object.keys(message).length === keys.length &&
         keys.every(key => Object.hasOwn(message, key));
-    if (message.cmd === 'app_alive' || message.cmd === 'get_status') return exact('cmd');
+    if (message.cmd === 'app_alive') return exact('cmd');
+    if (message.cmd === 'get_status') {
+        return exact('cmd') || (exact('cmd', 'openRobotStatusBytes') && message.openRobotStatusBytes === OpenRobot.NATIVE_BYTES);
+    }
     if (message.cmd === 'open_robot_reset') {
         return allowNativeWrites && exact('cmd', 'request') && OpenRobot.validReset(message.request);
     }

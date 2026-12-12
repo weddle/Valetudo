@@ -5,6 +5,7 @@ const Targets = require("./OpenRobotTargets");
 const Timer = require("./OpenRobotTimer");
 const {decodeUtf8} = require("./StrictUtf8");
 const SELECTOR = 0x4f520001;
+const NATIVE_BYTES = 8192;
 const MAX_AGE_MS = 2500; // Five default Everest report intervals.
 
 function pose(value) {
@@ -266,8 +267,8 @@ function chassisInputs(value) {
     });
 }
 
-function decode(payload) {
-    if (!Buffer.isBuffer(payload) || payload.length > 4096) {
+function decode(payload, extended = false) {
+    if (!Buffer.isBuffer(payload) || payload.length > (extended === true ? NATIVE_BYTES : 4096)) {
         return null;
     }
     let r;
@@ -277,6 +278,7 @@ function decode(payload) {
         return null;
     }
     if (r?.version !== 1 ||
+        (payload.length > 4096 && !["serial", "simulated"].includes(r.backend)) ||
         (r.backend !== undefined && !["compatibility", "simulated", "serial"].includes(r.backend)) ||
         !["armed", "telemetryFresh", "frontFresh", "cliffOrDrop", "bumper", "motionFault"].every(k => typeof r[k] === "boolean") ||
         !Number.isSafeInteger(r.scans) || r.scans < 0 ||
@@ -388,4 +390,4 @@ function current(session, now) {
     return {stale: false, ...session.openRobot.report};
 }
 
-module.exports = {validReset: validReset, observationKey: observationKey, validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};
+module.exports = {NATIVE_BYTES: NATIVE_BYTES, validReset: validReset, observationKey: observationKey, validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};

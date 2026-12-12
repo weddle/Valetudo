@@ -68,6 +68,7 @@ class RuntimeController extends EventEmitter {
     #bookings;
     #bookingPolicy;
     #nativeRuntime = false;
+    #extendedStatus;
     #confirmedResets = false;
 
     /**
@@ -103,6 +104,7 @@ class RuntimeController extends EventEmitter {
         this.#readTimeoutMs = readTimeoutMs;
         this.#stockTracking = stockTracking === true;
         this.#nativeRuntime = requireNative === true;
+        this.#extendedStatus = requireNative === true;
         this.#transport = transport;
         this.#store = store;
         this.#enableControls = enableControls === true;
@@ -801,7 +803,9 @@ class RuntimeController extends EventEmitter {
             await this.#transport.connect();
             this.#assertActive(s);
             await this.#write(s, APP_ALIVE);
-            await this.#write(s, GET_STATUS);
+            // Only an explicitly configured native pair asks for a larger report.
+            await this.#write(s, this.#extendedStatus ?
+                {...GET_STATUS, openRobotStatusBytes: OpenRobot.NATIVE_BYTES} : GET_STATUS);
             this.#assertActive(s);
         } catch (err) {
             this.#shutdown(s, err);
@@ -858,7 +862,7 @@ class RuntimeController extends EventEmitter {
     #onFrame(s, frame) {
         if (this.#session !== s || s.phase === 'closing') return;
         if (frame?.selector === OpenRobot.SELECTOR) {
-            const report = OpenRobot.decode(frame.payload);
+            const report = OpenRobot.decode(frame.payload, this.#extendedStatus);
             // A stale connection must never fall back to generic timer starts.
             if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
             if (report?.maintenance) this.#confirmedResets = true;

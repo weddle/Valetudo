@@ -58,6 +58,10 @@ This guide covers reversible, cloud-free Valetudo installation on the Wyze Robot
 
 ## Optional Open Robot integration
 
+For the matching native **wvcr-hardwared** and **wvcr-robotd** feature branch, start with the [Linux simulator](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/29-local-simulator.md). The stock startup example above targets a different socket and service set. The simulator configures the Wyze implementation with `openRobot: true` and a private `wyze.sock` path. It starts with drive disabled. A second [simulation profile](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/43-simulated-profiles.md) can keep separate saved floors and settings. The native firmware still needs physical validation.
+
+On a configured native connection, Valetudo asks for up to 8 KiB of status so five named floors, five recent jobs and sensor details can be shown together. The default client and compatibility services keep the 4 KiB format. A stale report disables new travel requests. The Stop control remains available.
+
 When paired with [Open Robot userspace firmware](https://github.com/weddle/wvcr200s-open-robot/blob/open-robot/wyze-local/docs/11-wyze-open-robot.md), the existing Controls view can show motor configuration, sensor coverage, contact and fault reports, wheel odometry and corrected map pose. Enable the optional `--open-robot` status report only on a matching Rust Everest and RobotApp pair. The Valetudo interface cannot arm the motors. The status view is advisory and can lag behind the robot.
 
 Under **Robot Settings → Quirks → Live map detail**, Automatic displays the 2.5 cm WVC2 layer when present. Select 5 cm to reduce display processing on a small device. The choice applies to the next map received and resets when Valetudo restarts. Leave Everest on its default stock export so both grids are available. Changing detail keeps the same physical dimensions, virtual restrictions and command coordinates. The high-detail layer groups walls, cliff returns and bumper contacts as obstacles.
@@ -78,7 +82,17 @@ With matching native firmware, select rooms on the live map in cleaning order an
 
 ### Go To
 
-With a matching Open Robot pair and an active map, use **Go To** on the map to select a known patch of floor. Verify the position first. With matching firmware and stable charging contact, Controls indicates when Go To can leave the dock. Keep the area behind the robot clear. The robot checks the mapped exit and fresh rear scan before backing away. If departure is interrupted, press Stop, check the robot and its surroundings, then choose a new destination. Older versions require an undocked start. The robot marks the destination and reports remaining distance under Controls. It travels with the cleaning tools off and stops at the destination. Use Pause and Start to interrupt and continue a trip. Stop cancels it. If a contact or other fault prevents a resume, inspect the cause, check the position, then stop and select another reachable point. Starting a clean or mapping pass while a destination is active is blocked.
+With a matching Open Robot pair and an active map, use **Go To** on the map to select a known patch of floor. Verify the position first. With matching firmware and stable charging contact, Controls indicates when Go To can leave the dock. Keep the area behind the robot clear. The matching native controller checks the mapped exit and requires two distinct clear rear sweeps before backing away. If departure is interrupted, press Stop, check the robot and its surroundings, then choose a new destination. Older versions require an undocked start. The robot marks the destination and reports remaining distance under Controls. It travels with the cleaning tools off and stops at the destination. Use Pause and Start to interrupt and continue a trip. Stop cancels it. If a contact or other fault prevents a resume, inspect the cause, check the position, then stop and select another reachable point. Starting a clean or mapping pass while a destination is active is blocked.
+
+### Startup floor and recovery
+
+With persistent robot storage, select a saved floor in **Controls → Saved floors** and choose it for startup. The selection protects that saved revision against overwrite and deletion. The next launch tries to verify the robot's position and stays idle. A failed match or a lift affecting both wheels requires position recovery. Check the surroundings before loading the correct floor or deliberately starting a blank map. Clear the startup choice before replacing its snapshot. Timers for a previous revision need a new selection.
+
+### Cleaning options and diagnostics
+
+- **Spot clean** in Controls uses the mapped area around an undocked robot. It stops locally on completion.
+- **Carpet Mode** in Robot Options uses high suction in the rooms selected under Saved floors. Edit the room layout and save the floor first. A new save resets the selection. A timer's explicit fan preset takes priority. The robot does not detect floor materials.
+- **Robot, sensor and map details** shows available wheel, key, bumper, cliff, drop, charger and inertial readings along with control timing. Check the robot directly before clearing a fault. Estimated consumable resets on a matching native pair wait for the robot's response. Verify that storage succeeded before relying on a reset after restart.
 
 ### Isolated Open Robot checks
 

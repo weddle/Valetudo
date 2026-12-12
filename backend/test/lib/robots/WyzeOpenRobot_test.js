@@ -34,6 +34,12 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         assert.equal(decode(fields), null);
     }
     assert.equal(OpenRobot.decode(Buffer.alloc(4097)), null);
+    const padded = (backend, bytes) => Buffer.from(JSON.stringify({...status, backend: backend}).padEnd(bytes));
+    assert.ok(OpenRobot.decode(padded("serial", 4096)));
+    assert.equal(OpenRobot.decode(padded("serial", 4097)), null);
+    assert.equal(OpenRobot.decode(padded("compatibility", 4097), true), null);
+    assert.ok(OpenRobot.decode(padded("simulated", 8192), true));
+    assert.equal(OpenRobot.decode(padded("simulated", 8193), true), null);
     assert.equal(OpenRobot.decode(Buffer.from([0xff])), null);
     const id = "a".repeat(32);
     const support = {maxPasses: 3, result: "idle", requestId: null, job: null};
@@ -1004,6 +1010,32 @@ test("Wyze low battery blocks new jobs and still allows return and stop", {
     await assert.rejects(basic.home(), {code: "ERR_RUNTIME_BATTERY"});
     await basic.stop();
     await mode(0);
+});
+
+test("All five named floors retain native feedback and history on the matching Wyze pair", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 30000
+}, async t => {
+    const {basic, robot, controller, status, until} = await startPair(t, true, true, true);
+    for (let count = 1; count <= 5; count++) {
+        await basic.start();
+        await until(() => status()?.mission?.kind === "clean" && status().mission.toolSeconds >= 1, "no tool activity");
+        await basic.stop();
+        await until(() => status()?.idle && status().statistics?.count === count, "missing history");
+    }
+    for (let slot = 1; slot <= 5; slot++) {
+        // Names are limited by UTF-8 size. The JSON wire representation can be longer.
+        const name = slot + '"'.repeat(127);
+        const saved = await controller.submit("openRobotFloor", {action: "save", slot, name});
+        assert.equal(saved.slots[slot], name);
+    }
+    assert.equal((await robot.capabilities.MapSnapshotCapability.getSnapshots()).length, 5);
+    const report = status();
+    assert.ok(report.timer.ticket && report.telemetryFresh);
+    assert.ok(report.inputs?.feedback && report.timing && report.settings && report.maintenance);
+    assert.equal(report.statistics.recent.length, 5);
+    assert.equal(report.statistics.recent[0].outcome, "stopped");
+    await robot.capabilities.FanSpeedControlCapability.selectPreset("low");
+    await until(() => status()?.settings?.controllerFan === "low", "missing settings feedback");
 });
 
 test("Valetudo sees contact release and automatic reseating on the simulated dock before Go To", {
