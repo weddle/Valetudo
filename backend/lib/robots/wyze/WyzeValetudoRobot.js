@@ -269,8 +269,25 @@ class WyzeMappingPass extends MappingPassCapability {
 }
 
 class WyzeMapReset extends MapResetCapability {
-    constructor(robot, submit, readMaps) { super({robot}); this.submit = submit; this.readMaps = readMaps; }
+    constructor(robot, submit, readMaps, readOpenRobot) {
+        super({robot});
+        this.submit = submit;
+        this.readMaps = readMaps;
+        this.readOpenRobot = readOpenRobot;
+    }
     async reset() {
+        const openRobot = this.readOpenRobot();
+        if (openRobot) {
+            if (!openRobot.floors) {
+                throw new Error("Open Robot floor service unavailable");
+            }
+            const result = await this.submit("openRobotFloor", {action: "new", slot: 1});
+            if (result.result !== "ok") {
+                throw new Error("The working map could not be reset");
+            }
+            this.robot.clearValetudoMap();
+            return;
+        }
         const mapId = this.readMaps()?.inventory?.reportedCurrentId;
         if (!Number.isInteger(mapId) || mapId <= 0) throw new Error("No active saved map to reset");
         await this.submit("deleteSavedMap", {mapId});
@@ -392,7 +409,8 @@ class WyzeValetudoRobot extends ValetudoRobot {
             this.registerCapability(new WyzeMapSegmentEdit(this, this.#submit, getGrid));
             this.registerCapability(new WyzeCombinedVirtualRestrictions(this, this.#submit, getGrid));
             this.registerCapability(new WyzePendingMapChangeHandling(this, this.#submit, () => this.#controller.mapSnapshot()));
-            this.registerCapability(new WyzeMapReset(this, this.#submit, () => this.#controller.mapSnapshot()));
+            this.registerCapability(new WyzeMapReset(this, this.#submit, () => this.#controller.mapSnapshot(),
+                () => this.#controller.openRobotSnapshot?.()));
             this.registerCapability(new WyzeMappingPass(this, this.#submit));
             this.registerCapability(new QuirksCapability({
                 robot: this,

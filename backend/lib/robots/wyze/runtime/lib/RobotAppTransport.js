@@ -1,6 +1,7 @@
 'use strict';
 
 const { EventEmitter } = require('node:events');
+const OpenRobot = require('./OpenRobotStatus');
 const { Socket } = require('node:net');
 const { isMaintenanceCommand } = require('../features/maintenance/commands.cjs');
 const { requestMapId } = require('../features/maps/wire.cjs');
@@ -41,6 +42,9 @@ function permittedCommand(message, allowNativeWrites, bookingPolicy) {
     const exact = (...keys) => Object.keys(message).length === keys.length &&
         keys.every(key => Object.hasOwn(message, key));
     if (message.cmd === 'app_alive' || message.cmd === 'get_status') return exact('cmd');
+    if (message.cmd === 'open_robot_floor') {
+        return allowNativeWrites && exact('cmd', 'request') && OpenRobot.validRequest(message.request);
+    }
     if (message.cmd === 'get_current_position') return isCurrentPositionCommand(message);
     if (isMaintenanceCommand(message, {allowNativeWrites})) return true;
     if (message.cmd === 'get_order' || message.cmd === 'delete_order') {

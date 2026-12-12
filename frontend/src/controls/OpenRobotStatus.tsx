@@ -3,6 +3,8 @@ import {Alert, Box, Stack, Typography} from "@mui/material";
 import {useQuery} from "@tanstack/react-query";
 import {valetudoAPI} from "../api";
 
+import OpenRobotFloors, {FloorCatalog} from "./OpenRobotFloors";
+
 type Pose = [number, number, number];
 type Report = null | {stale: true} | {
     stale: false;
@@ -14,6 +16,9 @@ type Report = null | {stale: true} | {
     bumper: boolean;
     motionFault: boolean;
     scans: number;
+    floors?: FloorCatalog;
+    localizing?: boolean;
+    idle?: boolean;
     pose: Pose;
     odom: Pose;
     mapExport: string;
@@ -41,6 +46,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
     }
 
     const warnings = [
+        data.localizing && "Verifying saved map · motion blocked",
         data.cliffOrDrop && "Cliff or wheel drop latched",
         data.bumper && "Bumper pressed",
         data.motionFault && "Motion interrupted",
@@ -73,6 +79,13 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     Consumable estimates · {data.usageStorage === "memory" ? "This session" : "Local file configured"}
                 </Typography>
             </Box>
+            {data.floors && <Box component="details" sx={{fontSize: "0.875rem"}}>
+                <Box component="summary" sx={{cursor: "pointer", mb: 1}}>
+                    Saved floors
+                </Box>
+                <OpenRobotFloors catalog={data.floors} idle={!!data.idle}
+                    localizing={!!data.localizing} scans={data.scans}/>
+            </Box>}
         </Stack>
     );
 };

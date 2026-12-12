@@ -306,6 +306,23 @@ class RuntimeController extends EventEmitter {
                 if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
                 message = buildDeleteSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
                 break;
+            case 'openRobotFloor': {
+                nativeWrite = true;
+                const current = this.openRobotSnapshot();
+                if (!current?.floors) throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Open Robot map storage unavailable');
+                if (s.waiters.has(operation) || current.floors.result === 'pending') {
+                    throw failure('ERR_RUNTIME_BUSY', 'Floor operation already pending');
+                }
+                if (!params || Object.hasOwn(params, 'requestId')) throw new TypeError('Invalid operation');
+                const request = {...params, requestId: randomUUID().replace(/-/g, '')};
+                if (!OpenRobot.validRequest(request)) throw new TypeError('Invalid floor request');
+                if (['restore', 'rename', 'delete'].includes(request.action) &&
+                    !Object.hasOwn(current.floors.slots, request.slot)) {
+                    throw failure('ERR_RUNTIME_MAP_UNAVAILABLE', 'Selected floor is missing');
+                }
+                message = {cmd: 'open_robot_floor', request};
+                break;
+            }
             case 'mappingPass':
                 nativeWrite = true;
                 message = {cmd: 'set_mode', type: 7, value: 1};
@@ -323,6 +340,10 @@ class RuntimeController extends EventEmitter {
             throw failure('ERR_RUNTIME_NATIVE_WRITES_DISABLED', 'Native data writes are disabled');
         }
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
+        if (operation === 'openRobotFloor') {
+            if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
+            return this.#read(s, message, operation, 12000);
+        }
         if (waitFor && s.waiters.has(waitFor)) return s.waiters.get(waitFor).result;
         if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
         if (operation === 'readCurrentPosition') {
@@ -382,7 +403,7 @@ class RuntimeController extends EventEmitter {
         const observation = deferred();
         const written = deferred();
         const cancellation = deferred();
-        const waiter = {observation, cancellation, mapId: kind === 'savedMap' ? message.map_id : undefined};
+        const waiter = {observation, cancellation, requestId: message.request?.requestId, mapId: kind === 'savedMap' ? message.map_id : undefined};
         const deadline = kind === 'savedMap' ? s.nextPreviewAt : performance.now() + timeout;
         let timer;
         const expire = () => {
@@ -573,6 +594,10 @@ class RuntimeController extends EventEmitter {
         if (this.#session !== s || s.phase === 'closing') return;
         if (frame?.selector === OpenRobot.SELECTOR) {
             const report = OpenRobot.decode(frame.payload);
+            const waiter = s.waiters.get('openRobotFloor');
+            if (waiter && report?.floors?.requestId === waiter.requestId && report.floors.result !== 'pending') {
+                waiter.observation.resolve(report.floors);
+            }
             if (report || s.openRobot) {
                 s.openRobot = {report, until: performance.now() + OpenRobot.MAX_AGE_MS};
             }

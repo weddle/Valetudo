@@ -1,8 +1,8 @@
 "use strict";
 
 const BASE = "/api/v2/robot/wyze";
-const MUTATIONS = new Set(["resetConsumable", "writeQuietHours"]);
-const waitForReport = new Set(["readFan", "readCarpet", "readMapMemory", "readQuietHours", "browseSavedMap"]);
+const MUTATIONS = new Set(["openRobotFloor", "resetConsumable", "writeQuietHours"]);
+const waitForReport = new Set(["openRobotFloor", "readFan", "readCarpet", "readMapMemory", "readQuietHours", "browseSavedMap"]);
 const errors = Object.freeze({ERR_RUNTIME_NATIVE_WRITES_DISABLED: 403, ERR_RUNTIME_BUSY: 409,
     ERR_RUNTIME_MAP_UNAVAILABLE: 409, ERR_RUNTIME_NOT_CONNECTED: 503, ERR_RUNTIME_DISCONNECTED: 503,
     ERR_RUNTIME_READ_TIMEOUT: 504, ERR_RUNTIME_BOOKING_POLICY: 403, ERR_RUNTIME_BOOKING_REVISION: 409});
@@ -21,6 +21,7 @@ function isLoopback(req) {
 // Each route has a fixed typed operation; nothing translates a client name to cmd.
 function mountWyzeExtensionRoutes(app, {submit, snapshot, allowNativeWrites, dock, nativeAppointments, positionSnapshot, pendingHistoryAvailable, speakerDiagnosticAvailable}) {
     const routes = [
+        ["post", "/open-robot/floors", "openRobotFloor"],
         ["post", "/consumables/read", "readConsumables", noParams],
         ["post", "/consumables/reset", "resetConsumable"],
         ["post", "/quiet-hours/read", "readQuietHours", noParams],

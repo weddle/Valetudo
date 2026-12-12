@@ -8,6 +8,43 @@ function pose(value) {
     return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 }
 
+function validName(name) {
+    return typeof name === "string" && name.trim().length > 0 && Buffer.byteLength(name) <= 128 &&
+        Buffer.from(name).toString() === name && [...name].every(c => {
+        const code = c.codePointAt(0);
+        return code >= 32 && (code < 127 || code > 159);
+    });
+}
+
+function validRequestId(value) {
+    return typeof value === "string" && /^[a-f0-9]{32}$/u.test(value);
+}
+
+function validRequest(request) {
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        !validRequestId(request.requestId) ||
+        !Number.isInteger(request.slot) || request.slot < 1 || request.slot > 5 ||
+        !["save", "restore", "rename", "delete", "new"].includes(request.action)) {
+        return false;
+    }
+    const named = ["save", "rename"].includes(request.action);
+    return Object.keys(request).length === (named ? 4 : 3) && (!named || validName(request.name));
+}
+
+function catalog(floors) {
+    if (!floors?.slots || typeof floors.slots !== "object" || Array.isArray(floors.slots) ||
+        !Object.entries(floors.slots).every(([id, name]) => /^[1-5]$/u.test(id) && validName(name)) ||
+        !["idle", "ok", "busy", "storage", "invalid", "unavailable", "pending"].includes(floors.result) ||
+        !(floors.result === "idle" ? floors.requestId === null : validRequestId(floors.requestId))) {
+        return null;
+    }
+    return Object.freeze({
+        slots: Object.freeze(floors.slots),
+        requestId: floors.requestId,
+        result: floors.result
+    });
+}
+
 function decode(payload) {
     if (!Buffer.isBuffer(payload) || payload.length > 4096) {
         return null;
@@ -31,8 +68,11 @@ function decode(payload) {
     }
 
     const {main_brush, side_brush, filter} = r.usageMinutes;
+    const floors = catalog(r.floors);
     return Object.freeze({
         version: 1,
+        ...(floors && typeof r.idle === "boolean" && typeof r.localizing === "boolean" ?
+            {floors: floors, idle: r.idle, localizing: r.localizing} : {}),
         armed: r.armed,
         telemetryFresh: r.telemetryFresh,
         frontFresh: r.frontFresh,
@@ -59,4 +99,4 @@ function current(session, now) {
     return {stale: false, ...session.openRobot.report};
 }
 
-module.exports = {SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};
+module.exports = {validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};

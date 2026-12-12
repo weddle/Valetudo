@@ -62,6 +62,10 @@ When paired with [Open Robot userspace firmware](https://github.com/weddle/wvcr2
 
 Under **Robot Settings → Quirks → Live map detail**, Automatic displays the 2.5 cm WVC2 layer when present. Select 5 cm to reduce display processing on a small device. The choice applies to the next map received and resets when Valetudo restarts. Leave Everest on its default stock export so both grids are available. Changing detail keeps the same physical dimensions, virtual restrictions and command coordinates. The high-detail layer groups walls, cliff returns and bumper contacts as obstacles.
 
+With a reporting Open Robot floor service, **Controls → Saved floors** offers five named snapshots. Save while idle to keep the current map and its room labels, virtual walls and restrictions. Load near the position where the robot was when it saved the floor. Motion is inhibited during scan confirmation. Check the pose and restrictions before cleaning. The default firmware map directory is in RAM. Use the Open Robot firmware guide for persistence options.
+
+Loading or starting a blank map discards unsaved changes to the working map. Deleting a snapshot leaves the working map intact. Resetting the working map clears its restrictions and preserves saved floors. If a command times out, check the list before retrying.
+
 The consumable controls use minute estimates from the current Open Robot session when available. A new firmware state directory starts at zero. The stock INI is untouched. The reports expire after 2.5 seconds without an update. Stock systems do not need the optional report.
 
 ## Reverting to Stock

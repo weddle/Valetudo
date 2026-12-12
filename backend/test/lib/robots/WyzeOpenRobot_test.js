@@ -40,7 +40,7 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
 
 const bin = process.env.OPEN_ROBOT_BIN;
 test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
-    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 15000
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 25000
 }, async t => {
     const dir = fs.mkdtempSync(join(require("node:os").tmpdir(), "open-robot-"));
     const auxPath = join(dir, "aux.sock");
@@ -138,6 +138,29 @@ test("Valetudo to local RobotApp and Everest with a simulated AuxCtrl socket", {
     await until(() => robot.state.map.pixelSize === 5, "no base raster after setting change");
     assert.deepEqual(robot.state.map.size, size);
     assert.deepEqual(controller.activeDisplayGrid(), before);
+    const floor = params => controller.submit("openRobotFloor", params);
+    await assert.rejects(floor({action: "save", slot: 2, name: ""}), TypeError);
+    await assert.rejects(floor({action: "delete", slot: 6}), TypeError);
+    await assert.rejects(floor({action: "delete", slot: 1}), {code: "ERR_RUNTIME_MAP_UNAVAILABLE"});
+    const saving = floor({action: "save", slot: 2, name: "Upper"});
+    await assert.rejects(floor({action: "save", slot: 3, name: "No"}), {code: "ERR_RUNTIME_BUSY"});
+    const saved = await saving;
+    assert.equal(saved.result, "ok");
+    assert.deepEqual(saved.slots, {2: "Upper"});
+    assert.equal((await floor({action: "rename", slot: 2, name: "Top"})).slots[2], "Top");
+    await robot.capabilities.MapResetCapability.reset();
+    assert.equal(status().floors.slots[2], "Top");
+    assert.equal(status().scans, 0);
+    assert.equal((await floor({action: "restore", slot: 2})).result, "ok");
+    assert.equal(status().localizing, true);
+    for (let i = 0; i < 4; i++) {
+        peer.write(frame);
+        await delay(150);
+    }
+    await until(() => status()?.localizing === false, "floor registration not confirmed");
+    assert.deepEqual((await floor({action: "delete", slot: 2})).slots, {});
+    assert.ok(status().scans > 0);
+    assert.equal(fs.existsSync(join(dir, "floor-2.orf")), false);
 });
 
 test("WVC2 preserves command coordinates and uses the base raster on malformed data", () => {
@@ -165,7 +188,7 @@ test("WVC2 preserves command coordinates and uses the base raster on malformed d
     const map = [field(3, header), field(4, field(1, Buffer.alloc(4, 1))), field(12, Buffer.from([8, 10]))];
     const ingest = (...matrices) => {
         const payload = deflateSync(Buffer.concat([...map, ...matrices.map(m => field(13, field(1, m)))]));
-        store.ingestFrame({selector: 3, payload});
+        store.ingestFrame({selector: 3, payload: payload});
         return store.snapshot().stockMap;
     };
     const base = ingest();
