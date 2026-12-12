@@ -88,6 +88,7 @@ type Report = null | {stale: true} | {
     bumper: boolean;
     motionFault: boolean;
     scans: number;
+    scansCompensated?: number;
     floors?: FloorCatalog;
     localizing?: boolean;
     idle?: boolean;
@@ -261,6 +262,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     {data.scans} scans · {data.frontRangeM === null ? "No front range" :
                         `Nearest front return ${data.frontRangeM.toFixed(2)} m`}
                 </Typography>
+                {data.scansCompensated !== undefined && <Typography variant="body2">
+                    Lidar motion correction applied to {data.scansCompensated} of {data.scans} scans
+                </Typography>}
                 {data.dustbinInstalled !== undefined && <Typography variant="body2">
                     Dustbin · {data.dustbinInstalled ? "Installed" : "Missing"}
                 </Typography>}

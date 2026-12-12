@@ -276,6 +276,9 @@ function decode(payload) {
         bumper: r.bumper,
         motionFault: r.motionFault,
         scans: r.scans,
+        ...(native && Number.isSafeInteger(r.scansCompensated) &&
+            r.scansCompensated >= 0 && r.scansCompensated <= r.scans ?
+            {scansCompensated: r.scansCompensated} : {}),
         odom: Object.freeze(r.odom),
         pose: Object.freeze(r.pose),
         mapExport: r.mapExport,

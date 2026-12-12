@@ -23,6 +23,12 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         usageMinutes: {main_brush: 5, side_brush: 2, filter: 12}
     };
     const decode = fields => OpenRobot.decode(Buffer.from(JSON.stringify({...status, ...fields})));
+    assert.equal(decode({backend: "simulated", scansCompensated: 0}).scansCompensated, 0);
+    assert.equal(decode({backend: "serial", scansCompensated: 4}).scansCompensated, 4);
+    assert.equal(decode({backend: "compatibility", scansCompensated: 2}).scansCompensated, undefined);
+    for (const invalid of [-1, 5, 1.5, "1", null, undefined]) {
+        assert.equal(decode({backend: "serial", scansCompensated: invalid}).scansCompensated, undefined);
+    }
     for (const fields of [{version: 2}, {backend: "unknown"}, {armed: 1}, {frontFresh: false}, {scans: -1},
         {pose: [0]}, {usageMinutes: {}}, {frontRangeM: null}]) {
         assert.equal(decode(fields), null);
