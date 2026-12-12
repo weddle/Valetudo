@@ -1,4 +1,5 @@
 import {
+    Alert,
     Box,
     Button,
     Checkbox,
@@ -72,6 +73,7 @@ const TimerEditDialog: FunctionComponent<TimerDialogProps> = ({
         noSsr: true,
     });
 
+    const [floor] = React.useState(timerProperties.openRobot);
     const [validAction, setValidAction] = React.useState(false);
     const [editTimer, setEditTimer] = React.useState<Timer>(timerInLocalTime);
     React.useEffect(() => {
@@ -87,6 +89,22 @@ const TimerEditDialog: FunctionComponent<TimerDialogProps> = ({
             setValidAction(false);
         }
     }, [editTimer]);
+
+    const previousFloor = timerInLocalTime.metaData?.openRobot?.floorId;
+    const needsRooms = editTimer.action.type === ValetudoTimerActionType.SEGMENT_CLEANUP;
+    let floorError = null;
+    if (floor) {
+        if (floor.floorId !== timerProperties.openRobot?.floorId) {
+            floorError = "The active floor changed. Reopen the editor.";
+        } else if (previousFloor && previousFloor !== floor.floorId) {
+            floorError = "Load the original floor or create a new timer.";
+        } else if (!floor.floorId && (editTimer.enabled || needsRooms)) {
+            floorError = "Save or load a floor to enable this timer.";
+        } else if (needsRooms && !floor.rooms.length) {
+            floorError = "Name a room and save the floor to schedule rooms.";
+        }
+    }
+    const disabling = Boolean(timerInLocalTime.id && !editTimer.enabled);
 
     const setActionParams = React.useCallback(
         (newParams: any) => {
@@ -194,6 +212,10 @@ const TimerEditDialog: FunctionComponent<TimerDialogProps> = ({
                 {editTimer.id === "" ? "Add timer" : "Edit timer"}
             </DialogTitle>
             <DialogContent>
+                {floor && <Alert severity={floorError ? "warning" : "info"} sx={{mb: 1}}>
+                    {floorError ?? (floor.slot ? `Linked to the current save in slot ${floor.slot}. ` : "")}
+                    {" "}Fan settings apply to this run only.
+                </Alert>}
                 <Divider textAlign="left" sx={{mb: 1}}>General</Divider>
                 <Grid2
                     container
@@ -350,9 +372,12 @@ const TimerEditDialog: FunctionComponent<TimerDialogProps> = ({
                 </Button>
                 <Button
                     onClick={() => {
-                        onSave(editTimer);
+                        onSave(floor ? {
+                            ...editTimer,
+                            metaData: {openRobot: {floorId: floor.floorId, slot: floor.slot}}
+                        } : editTimer);
                     }}
-                    disabled={!validAction}
+                    disabled={!validAction || (Boolean(floorError) && !disabling)}
                     autoFocus
                 >
                     Save

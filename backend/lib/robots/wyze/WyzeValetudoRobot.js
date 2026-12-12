@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const {OpenRobotTimer} = require("./runtime/lib/OpenRobotTimer");
 const {spawn} = require("node:child_process");
 const ValetudoRobot = require("../../core/ValetudoRobot");
 const Logger = require("../../Logger");
@@ -367,6 +368,8 @@ class WyzeActiveMapQuirk extends Quirk {
 
 class WyzeValetudoRobot extends ValetudoRobot {
     #controller;
+    #timerPolicy;
+    #localRuntime;
     #started = false;
     #closed = false;
     #reconnectTimer = null;
@@ -396,6 +399,9 @@ class WyzeValetudoRobot extends ValetudoRobot {
         }
         super({config, valetudoEventStore});
         this.#controller = controller;
+        const impl = config.get("robot")?.implementationSpecificConfig;
+        this.#localRuntime = impl?.openRobot === true || impl?.socketPath?.endsWith("/wyze.sock") === true;
+        this.#timerPolicy = new OpenRobotTimer(() => controller.openRobotSnapshot?.(), this.#submit);
         this.#mapCapture = mapCapture === true;
         this.#firmwareVersion = validStockVersion(firmwareVersion) ? firmwareVersion : undefined;
         this.#enableControls = enableControls === true;
@@ -454,6 +460,11 @@ class WyzeValetudoRobot extends ValetudoRobot {
                 return this.#controller.command(action);
             }}));
         }
+    }
+
+    getTimerPolicy(timer) {
+        return this.#localRuntime || this.#controller.nativeRuntime || timer?.metaData?.openRobot ?
+            this.#timerPolicy : null;
     }
 
     getManufacturer() { return "Wyze"; }

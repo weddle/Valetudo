@@ -351,6 +351,19 @@
           }
         }
       },
+      "OpenRobotTimerFloor": {
+        "type": "object",
+        "description": "When advertised by timer properties, echo the displayed floorId when creating or enabling a timer. A new save changes the ID even in the same slot.",
+        "properties": {
+          "floorId": {"type": "string", "nullable": true, "pattern": "^[0-9a-f]{32}$"},
+          "slot": {"type": "integer", "nullable": true, "minimum": 1, "maximum": 5},
+          "rooms": {
+            "description": "Room IDs available for scheduling on the selected floor.",
+            "type": "array",
+            "items": {"type": "integer", "minimum": 10, "maximum": 59}
+          }
+        }
+      },
       "ValetudoTimer": {
         "type": "object",
         "description": "Everything time-related is in UTC",
@@ -362,6 +375,12 @@
           "action"
         ],
         "properties": {
+          "metaData": {
+            "type": "object",
+            "properties": {
+              "openRobot": {"$ref": "#/components/schemas/OpenRobotTimerFloor"}
+            }
+          },
           "id": {
             "type": "string"
           },

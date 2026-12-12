@@ -246,7 +246,13 @@ export enum ValetudoTimerPreActionType {
     OPERATION_MODE_CONTROL = "operation_mode_control"
 }
 
+interface TimerFloor {
+    slot: number | null;
+    floorId: string | null;
+}
+
 export interface Timer {
+    metaData?: {openRobot?: TimerFloor};
     id: string;
     enabled: boolean;
     label?: string;
@@ -268,6 +274,7 @@ export interface TimerInformation {
 }
 
 export interface TimerProperties {
+    openRobot?: TimerFloor & {rooms: number[]};
     supportedActions: Array<ValetudoTimerActionType>;
     supportedPreActions: Array<ValetudoTimerPreActionType>
 }

@@ -941,6 +941,8 @@ export const useTimerPropertiesQuery = () => {
     return useQuery({
         queryKey: [QueryKey.TimerProperties],
         queryFn: fetchTimerProperties,
+        refetchOnMount: "always",
+        refetchInterval: query => query.state.data?.openRobot ? 3000 : false,
 
         staleTime: Infinity
     });

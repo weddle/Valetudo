@@ -61,7 +61,7 @@ class TimerRouter {
                 response.supportedPreActions.push(ValetudoTimer.PRE_ACTION_TYPE.OPERATION_MODE_CONTROL);
             }
 
-            res.json(response);
+            res.json({...response, ...this.robot.getTimerPolicy?.()?.properties()});
         });
 
         this.router.get("/:id", (req, res) => {
@@ -99,6 +99,9 @@ class TimerRouter {
                         pre_actions: preActions
                     });
 
+                    if (!this.prepareTimer(newTimer, undefined, req, res)) {
+                        return;
+                    }
                     storedTimers[newTimer.id] = newTimer;
 
                     this.config.set("timers", storedTimers);
@@ -138,6 +141,9 @@ class TimerRouter {
                             pre_actions: preActions
                         });
 
+                        if (!this.prepareTimer(newTimer, storedTimers[req.params.id], req, res)) {
+                            return;
+                        }
                         storedTimers[newTimer.id] = newTimer;
 
                         this.config.set("timers", storedTimers);
@@ -184,6 +190,19 @@ class TimerRouter {
                 res.sendStatus(404);
             }
         });
+    }
+
+    prepareTimer(timer, previous, req, res) {
+        const policy = this.robot.getTimerPolicy?.(previous);
+        if (policy) {
+            try {
+                timer.metaData = policy.prepare(timer, previous, req.body.metaData?.openRobot?.floorId);
+            } catch (err) {
+                res.status(409).json({message: err.message});
+                return false;
+            }
+        }
+        return true;
     }
 
     getRouter() {

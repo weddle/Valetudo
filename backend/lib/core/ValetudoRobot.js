@@ -301,6 +301,17 @@ class ValetudoRobot {
     }
 
     /**
+     * Optional adapter for a robot with atomic timer admission. An adapter
+     * owns the entire action including presets, with no retry on failure.
+     * @param {import("../entities/core/ValetudoTimer")} [timer]
+     * @returns {{properties(): object, prepare(timer: object, previous?: object, floorId?: string | null): object,
+     *   execute(timer: object, dueAt?: number): Promise<void>} | null}
+     */
+    getTimerPolicy(timer) {
+        return null;
+    }
+
+    /**
      * Basically used to log some more robot-specific information
      */
     startup() {

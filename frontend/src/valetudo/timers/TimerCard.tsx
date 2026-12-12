@@ -72,6 +72,9 @@ const TimerCard: FunctionComponent<TimerCardProps> = ({
     onDelete,
     onExecNow
 }): React.ReactElement => {
+    const binding = timer.metaData?.openRobot;
+    const needsFloor = Boolean(timerProperties.openRobot || binding) &&
+        (!binding || binding.floorId !== timerProperties.openRobot?.floorId);
     const [deleteDialogOpen, setDeleteDialogOpen] = React.useState(false);
     const [editDialogOpen, setEditDialogOpen] = React.useState(false);
     const [execNowDialogOpen, setExecNowDialogOpen] = React.useState(false);
@@ -216,6 +219,7 @@ const TimerCard: FunctionComponent<TimerCardProps> = ({
                             onClick={() => {
                                 setExecNowDialogOpen(true);
                             }}
+                            disabled={needsFloor}
                             color="success"
                         >
                             <ExecNowIcon />
@@ -231,6 +235,13 @@ const TimerCard: FunctionComponent<TimerCardProps> = ({
                 {timeLabel}
 
                 {actionLabel}
+                {needsFloor ?
+                    <Typography variant="body2" color="warning.main">
+                        {binding?.slot ? `Requires the original save in slot ${binding.slot}` :
+                            "Edit this timer to link it to a saved floor"}
+                    </Typography> :
+                    binding?.slot && <Typography variant="body2">Floor {binding.slot}</Typography>
+                }
 
                 {preActionLabel}
 
@@ -306,6 +317,7 @@ const TimerCard: FunctionComponent<TimerCardProps> = ({
                                 setExecNowDialogOpen(false);
                                 onExecNow();
                             }}
+                            disabled={needsFloor}
                             autoFocus
                         >
                             Yes

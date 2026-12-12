@@ -467,8 +467,15 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     assert.deepEqual(readback.restrictedZones[0].points, polygon.points);
     const floor = params => controller.submit("openRobotFloor", params);
     assert.equal((await floor({action: "save", slot: 1, name: "Main"})).result, "ok");
+    const policy = robot.getTimerPolicy();
+    const shown = policy.properties().openRobot;
+    assert.ok(shown.rooms.includes(Number(split.segmentId)));
+    const timed = {enabled: true, action: {type: "segment_cleanup", params: {segment_ids: [split.segmentId]}}};
+    timed.metaData = policy.prepare(timed, undefined, shown.floorId);
     await edit.joinSegments(room, {id: split.segmentId});
     await until(() => segments().length === 1, "missing merge");
+    await until(() => status()?.timer?.floorId === null, "merge did not invalidate schedule");
+    await assert.rejects(policy.execute(timed), /original saved floor/);
     await restrictions.setVirtualRestrictions({restrictedZones: [], virtualWalls: []});
     await until(() => !points("virtual_wall") && !points("no_go_area"), "uncleared restrictions");
     assert.equal((await floor({action: "restore", slot: 1})).result, "ok");
@@ -476,6 +483,11 @@ test("Wyze map edits survive restore and targeted missions resume on the isolate
     assert.ok(segments().some(s => s.name === "Den"));
     assert.deepEqual(points("virtual_wall"), [100, 55, 100, 155]);
     assert.deepEqual(points("no_go_area"), [45, 60, 85, 60, 85, 100, 45, 100]);
+    await until(() => status()?.timer?.ticket, "timer not ready");
+    await policy.execute(timed, Date.now());
+    await mode(25);
+    await basic.stop();
+    await mode(0);
     await caps.MapSegmentationCapability.executeSegmentAction([{id: split.segmentId}]);
     await mode(25);
     await until(() => status()?.mission?.kind === "rooms" && status().mission.cleanedCm2 > 0, "no room pass");
@@ -606,6 +618,8 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
         action: {type: "full_cleanup", params: {}},
         pre_actions: [{type: "fan_speed_control", params: {value: "medium"}}]
     };
+    assert.equal(timerProps.openRobot.slot, null);
+    await api("timers", {...timer, enabled: true}, "POST", 409);
     await api("timers", timer, "POST");
     const [id] = Object.keys(await api("timers"));
     assert.equal(JSON.parse(fs.readFileSync(path)).timers[id].enabled, false);
@@ -613,14 +627,40 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     await api(route, {...timer, minute: 10});
     assert.equal((await api(route)).minute, 10);
     await api(route + "/action", {action: "execute_now"});
-    await untilStatus(s => s.mission?.kind === "clean" && s.settings.controllerFan === "medium");
+    const timed = await untilStatus(s => s.mission?.kind === "clean" && s.timer.fan === "medium");
+    assert.equal(timed.settings.controllerFan, "low");
+    await basic("pause");
+    await untilStatus(s => s.mission?.paused);
+    await assert.rejects(owner.scheduler.executeTimer(config.get("timers")[id]), /idle robot/);
     await basic("stop");
-    await untilStatus(s => s.idle);
+    await untilStatus(s => s.idle && s.timer.fan === null);
     await api(route, undefined, "DELETE");
     assert.deepEqual(await api("timers"), {});
     const save = await api("robot/wyze/open-robot/floors", {action: "save", slot: 1, name: "Lab"}, "POST");
     assert.equal(save.result, "ok");
-    await untilStatus(s => s.floors.slots[1] === "Lab");
+    const saved = await untilStatus(s => s.floors.slots[1] === "Lab" && s.timer?.ticket);
+    assert.equal(saved.timer.slot, 1);
+    assert.match(saved.timer.floorId, /^[a-f0-9]{32}$/u);
+    await api("timers", {...timer, enabled: true}, "POST", 409);
+    const displayed = (await api("timers/properties")).openRobot;
+    const tick = new Date(Date.now() - 10);
+    await api("timers", {
+        ...timer, enabled: true, metaData: {openRobot: displayed},
+        dow: [tick.getUTCDay()], hour: tick.getUTCHours(), minute: tick.getUTCMinutes()
+    }, "POST");
+    const [bound] = Object.values(await api("timers"));
+    assert.equal(bound.metaData.openRobot.floorId, saved.timer.floorId);
+    owner.scheduler.nextScheduledCheckTime = tick.getTime();
+    owner.scheduler.evaluateTimers();
+    await untilStatus(s => s.mission?.kind === "clean");
+    await basic("stop");
+    await untilStatus(s => s.idle && s.timer?.ticket);
+    await api("robot/wyze/open-robot/floors", {action: "save", slot: 1, name: "Lab"}, "POST");
+    await untilStatus(s => s.timer?.ticket && s.timer.floorId !== saved.timer.floorId);
+    await assert.rejects(owner.scheduler.executeTimer(bound), /original saved floor/);
+    await api("timers/" + bound.id, bound, "PUT", 409);
+    await api("timers/" + bound.id, {...bound, enabled: false});
+    await api("timers/" + bound.id, undefined, "DELETE");
     await basic("home");
     await untilStatus(s => s.mission?.kind === "return");
     await basic("stop");

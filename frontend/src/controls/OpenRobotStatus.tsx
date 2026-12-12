@@ -31,6 +31,7 @@ type Report = null | {stale: true} | {
         quietActive: boolean;
         localMinute: number | null;
     };
+    timer?: {fan: string | null};
     mission?: {
         kind: keyof typeof missionNames;
         paused: boolean;
@@ -111,6 +112,9 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                 {missionNames[job.kind]}{job.paused && " · Paused"}
                 {job.waypointsTotal > 0 && ["clean", "zones", "rooms"].includes(job.kind) &&
                     ` · ${job.waypointsDone} of ${job.waypointsTotal} waypoints`}
+            </Typography>}
+            {data.timer?.fan && <Typography variant="body2">
+                Timer fan speed · {data.timer.fan} · This run only
             </Typography>}
             {dock && data.telemetryFresh && (leaving || dock.contact || job?.kind === "return") &&
                 <Typography variant="body2">

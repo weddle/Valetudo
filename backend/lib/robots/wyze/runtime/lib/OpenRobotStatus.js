@@ -1,5 +1,6 @@
 "use strict";
 
+const Timer = require("./OpenRobotTimer");
 const {decodeUtf8} = require("./StrictUtf8");
 const SELECTOR = 0x4f520001;
 const MAX_AGE_MS = 2500; // Five default Everest report intervals.
@@ -129,11 +130,13 @@ function decode(payload) {
     const job = mission(r.mission);
     const dock = docking(r.dock);
     const battery = r.telemetryFresh && power(r.battery);
+    const timer = ["serial", "simulated"].includes(r.backend) && Timer.decode(r.timer);
     const settings = preferences(r.settings, r.fanLevel);
     return Object.freeze({
         version: 1,
         ...(dock ? {dock: dock} : {}),
         ...(battery ? {battery: battery} : {}),
+        ...(timer ? {timer: timer} : {}),
         ...(settings ? {settings: settings} : {}),
         ...(job && r.idle === (job.kind === "idle") ? {mission: job} : {}),
         ...(r.backend ? {backend: r.backend} : {}),

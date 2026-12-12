@@ -15,6 +15,7 @@ const { NativeScheduleBridge, buildNativeScheduleCommand, isNativeScheduleComman
 const { MAX_COMPRESSED_MAP_BYTES } = require('./ObservationStore');
 
 const OpenRobot = require('./OpenRobotStatus');
+const Timer = require('./OpenRobotTimer');
 
 const APP_ALIVE = Object.freeze({ cmd: 'app_alive' });
 const GET_STATUS = Object.freeze({ cmd: 'get_status' });
@@ -63,6 +64,7 @@ class RuntimeController extends EventEmitter {
     #preferences = null;
     #bookings;
     #bookingPolicy;
+    #nativeRuntime = false;
 
     /**
      * @param {object} options
@@ -166,6 +168,8 @@ class RuntimeController extends EventEmitter {
         if (!['Automatic', '5 cm'].includes(value)) throw new TypeError('Unknown map detail setting');
         this.#store.preferHighDetail = value === 'Automatic';
     }
+
+    get nativeRuntime() { return this.#nativeRuntime; }
 
     openRobotSnapshot() {
         return OpenRobot.current(this.#session, performance.now());
@@ -329,6 +333,21 @@ class RuntimeController extends EventEmitter {
                 if (!requestMapId(params?.mapId)) throw new TypeError('Expected addressable mapId');
                 message = buildDeleteSavedMap(params.mapId, randomUUID().replace(/-/g, '').slice(0, 16));
                 break;
+            case 'openRobotTimer': {
+                nativeWrite = true;
+                const current = this.openRobotSnapshot();
+                if (!current?.timer?.ticket || !current.idle || !current.armed || !current.telemetryFresh ||
+                    current.localizing || params?.ticket !== current.timer.ticket || params.floorId !== current.timer.floorId) {
+                    throw failure('ERR_RUNTIME_UNAVAILABLE', 'Idle timer admission expired');
+                }
+                if (s.waiters.has(operation) || s.waiters.has('openRobotFloor')) {
+                    throw failure('ERR_RUNTIME_BUSY', 'Timer or floor operation pending');
+                }
+                const request = {...params, requestId: randomUUID().replace(/-/g, '')};
+                if (!Timer.validRequest(request)) throw new TypeError('Invalid timer request');
+                message = {cmd: 'open_robot_timer', request};
+                break;
+            }
             case 'openRobotFloor': {
                 nativeWrite = true;
                 const current = this.openRobotSnapshot();
@@ -364,6 +383,10 @@ class RuntimeController extends EventEmitter {
         }
         if (!s || s.phase !== 'connected') throw failure('ERR_RUNTIME_NOT_CONNECTED', 'RobotApp bootstrap has not completed');
         if (['cleanRooms', 'cleanZones', 'mappingPass'].includes(operation)) this.#checkBattery(false);
+        if (operation === 'openRobotTimer') {
+            if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
+            return this.#read(s, message, operation);
+        }
         if (operation === 'openRobotFloor') {
             if (s.busy) throw failure('ERR_RUNTIME_BUSY', 'RobotApp write already pending');
             return this.#read(s, message, operation, 12000);
@@ -635,6 +658,12 @@ class RuntimeController extends EventEmitter {
         if (this.#session !== s || s.phase === 'closing') return;
         if (frame?.selector === OpenRobot.SELECTOR) {
             const report = OpenRobot.decode(frame.payload);
+            // A stale connection must never fall back to generic timer starts.
+            if (report?.backend === 'serial' || report?.backend === 'simulated') this.#nativeRuntime = true;
+            const timer = s.waiters.get('openRobotTimer');
+            if (timer && report?.timer?.requestId === timer.requestId) {
+                timer.observation.resolve(report.timer);
+            }
             const waiter = s.waiters.get('openRobotFloor');
             if (waiter && report?.floors?.requestId === waiter.requestId && report.floors.result !== 'pending') {
                 waiter.observation.resolve(report.floors);

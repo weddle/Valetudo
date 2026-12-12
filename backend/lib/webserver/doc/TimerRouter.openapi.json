@@ -69,6 +69,9 @@
         }
       },
       "responses": {
+        "409": {
+          "description": "Timer is incompatible with the active floor or robot"
+        },
         "200": {
           "$ref": "#/components/responses/200"
         },
@@ -162,6 +165,9 @@
         }
       },
       "responses": {
+        "409": {
+          "description": "Timer is incompatible with the active floor or robot"
+        },
         "200": {
           "$ref": "#/components/responses/200"
         },
@@ -236,6 +242,9 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "openRobot": {
+                    "$ref": "#/components/schemas/OpenRobotTimerFloor"
+                  },
                   "supportedActions": {
                     "type": "array",
                     "items": {

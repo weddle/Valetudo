@@ -1,4 +1,5 @@
 import {
+    Alert,
     Fab,
     Grid2,
     IconButton,
@@ -126,6 +127,15 @@ const Timers = (): React.ReactElement => {
                         <HelpIcon/>
                     </IconButton>
                 </Grid2>
+                {timerPropertiesData.openRobot && (
+                    <Alert severity="info" sx={{mb: 2}}>
+                        {timerPropertiesData.openRobot.slot ?
+                            `Floor ${timerPropertiesData.openRobot.slot} is active. Timers run only on this saved version. ` :
+                            "Save or load a floor and wait for localization before enabling timers. "}
+                        To schedule rooms, name a room before saving the floor.
+                        If you overwrite a floor, create new timers for it.
+                    </Alert>
+                )}
                 <Grid2 container spacing={2} sx={{justifyContent: "center"}}>
                     {
                         timerCards && timerCards.length > 0 ?

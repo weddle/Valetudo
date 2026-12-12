@@ -84,7 +84,7 @@ class Scheduler {
                 ) {
                     Logger.info("Executing timer " + timerDefinition.id);
 
-                    this.executeTimer(timerDefinition).catch(e => {
+                    this.executeTimer(timerDefinition, checkDate.getTime()).catch(e => {
                         Logger.error("Error while executing timer " + timerDefinition.id, e);
                     });
                 }
@@ -96,8 +96,13 @@ class Scheduler {
 
     /**
      * @param {import("../entities/core/ValetudoTimer")} timerDefinition
+     * @param {number} [dueAt] Scheduled tick in UTC milliseconds. Omitted for Execute now.
      */
-    async executeTimer(timerDefinition) {
+    async executeTimer(timerDefinition, dueAt) {
+        const policy = this.robot.getTimerPolicy?.(timerDefinition);
+        if (policy) {
+            return policy.execute(timerDefinition, dueAt);
+        }
         let action;
 
         switch (timerDefinition.action?.type) {
