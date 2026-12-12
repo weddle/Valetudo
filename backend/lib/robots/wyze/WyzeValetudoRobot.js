@@ -9,7 +9,8 @@ const PathMapEntity = require("../../entities/map/entities/PathMapEntity");
 const PointMapEntity = require("../../entities/map/entities/PointMapEntity");
 const LineMapEntity = require("../../entities/map/entities/LineMapEntity");
 const PolygonMapEntity = require("../../entities/map/entities/PolygonMapEntity");
-const {BatteryStateAttribute, StatusStateAttribute, PresetSelectionStateAttribute} = require("../../entities/state/attributes");
+const NativeState = require("./WyzeOpenRobotState");
+const {AttachmentStateAttribute, BatteryStateAttribute, StatusStateAttribute, PresetSelectionStateAttribute} = require("../../entities/state/attributes");
 const FanSpeedControlCapability = require("../../core/capabilities/FanSpeedControlCapability");
 const CarpetModeControlCapability = require("../../core/capabilities/CarpetModeControlCapability");
 const CombinedVirtualRestrictionsCapability = require("../../core/capabilities/CombinedVirtualRestrictionsCapability");
@@ -420,6 +421,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
     #controller;
     #timerPolicy;
     #localRuntime;
+    #receivedNative = false;
     #started = false;
     #closed = false;
     #reconnectTimer = null;
@@ -449,8 +451,7 @@ class WyzeValetudoRobot extends ValetudoRobot {
         }
         super({config, valetudoEventStore});
         this.#controller = controller;
-        const impl = config.get("robot")?.implementationSpecificConfig;
-        this.#localRuntime = impl?.openRobot === true || impl?.socketPath?.endsWith("/wyze.sock") === true;
+        this.#localRuntime = NativeState.configured(config);
         this.#timerPolicy = new OpenRobotTimer(() => controller.openRobotSnapshot?.(), this.#submit);
         this.#mapCapture = mapCapture === true;
         this.#firmwareVersion = validStockVersion(firmwareVersion) ? firmwareVersion : undefined;
@@ -529,6 +530,16 @@ class WyzeValetudoRobot extends ValetudoRobot {
     getTimerPolicy(timer) {
         return this.#localRuntime || this.#controller.nativeRuntime || timer?.metaData?.openRobot ?
             this.#timerPolicy : null;
+    }
+
+    getModelDetails() {
+        // Valetudo asks for this in its base constructor, before private field initialization.
+        const details = super.getModelDetails();
+        if (NativeState.configured(this.config)) {
+            details.supportedAttachments = [AttachmentStateAttribute.TYPE.DUSTBIN];
+            details.omitUnknownAttachments = true;
+        }
+        return details;
     }
 
     getManufacturer() { return "Wyze"; }
@@ -650,26 +661,37 @@ class WyzeValetudoRobot extends ValetudoRobot {
         const coldOrUnseeded = mode === 0 && !(battery > 0 || charge === 1 || fieldValue(fields?.current_map_id));
         const rawMode = mode ?? fields?.mode?.raw;
         let value = coldOrUnseeded ? undefined : (MODES[rawMode] ?? (typeof rawMode === "number" && rawMode > 0 ? VALUE.CLEANING : undefined));
-        if (this.#localRuntime && rawMode === 8) value = VALUE.MOVING;
+        const report = this.#localRuntime ? this.#controller.openRobotSnapshot?.() : undefined;
+        const current = ["serial", "simulated"].includes(report?.backend) && !report.stale;
+        if (current) this.#receivedNative = true;
+        const fresh = current && report.telemetryFresh;
+        const installed = fresh ? report.dustbinInstalled : undefined;
         if (value === VALUE.IDLE && charge === 1) value = VALUE.DOCKED;
         const stateMeta = fields ? {
             ...observationMeta(status), grade: "cache", faultCode: faultRaw,
             reportedCharge: charge, batteryFull: "unknown"
         } : {session, grade: "unknown", sourceFreshness: "unverified"};
-        const spot = this.#localRuntime && [7, 9].includes(rawMode) &&
-            this.#controller.openRobotSnapshot?.()?.mission?.kind === "spot";
-        const statusKey = JSON.stringify([stateMeta, value, battery, coldOrUnseeded, spot]);
+        const task = this.#localRuntime ?
+            (this.#receivedNative && !this.#closed ? NativeState.project(report) : null) :
+            (value === undefined ? null : {value, flag: StatusStateAttribute.FLAG.NONE});
+        const showBattery = !coldOrUnseeded && battery !== undefined && (!this.#localRuntime || fresh);
+        const charging = charge === 1 && (!this.#localRuntime || report?.dock?.contact === true);
+        const statusKey = this.#localRuntime ?
+            JSON.stringify([session, task, installed, showBattery ? battery : null, charging]) :
+            JSON.stringify([stateMeta, value, battery, coldOrUnseeded]);
         const stateChanged = this.#statusKey !== statusKey;
         if (stateChanged) {
             this.#statusKey = statusKey;
             this.state.metaData.wyzeObservation = stateMeta;
-            this.#setAttribute(StatusStateAttribute, value === undefined ? null :
-                new StatusStateAttribute({value, metaData: {...stateMeta},
-                    flag: spot ? StatusStateAttribute.FLAG.SPOT :
-                        value === VALUE.MOVING ? StatusStateAttribute.FLAG.TARGET : StatusStateAttribute.FLAG.NONE}));
-            this.#setAttribute(BatteryStateAttribute, coldOrUnseeded || battery === undefined ? null :
+            this.#setAttribute(StatusStateAttribute, task ?
+                new StatusStateAttribute({...task, metaData: this.#localRuntime ? {session, source: "openRobot"} : {...stateMeta}}) : null);
+            this.#setAttribute(BatteryStateAttribute, showBattery ?
                 new BatteryStateAttribute({level: battery, metaData: {...stateMeta},
-                    flag: charge === 1 ? BatteryStateAttribute.FLAG.CHARGING : BatteryStateAttribute.FLAG.NONE}));
+                    flag: charging ? BatteryStateAttribute.FLAG.CHARGING : BatteryStateAttribute.FLAG.NONE}) : null);
+            if (this.#localRuntime) {
+                this.#setAttribute(AttachmentStateAttribute, typeof installed === "boolean" ?
+                    new AttachmentStateAttribute({type: AttachmentStateAttribute.TYPE.DUSTBIN, attached: installed}) : null);
+            }
         }
 
         // Keep saved geometry separate from stock-reported display telemetry.

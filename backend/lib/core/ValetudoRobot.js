@@ -45,7 +45,7 @@ class ValetudoRobot {
 
 
         const modelDetails = this.getModelDetails();
-        for (const attachmentType of modelDetails.supportedAttachments) {
+        for (const attachmentType of modelDetails.omitUnknownAttachments ? [] : modelDetails.supportedAttachments) {
             this.state.upsertFirstMatchingAttribute(new entities.state.attributes.AttachmentStateAttribute({
                 type: attachmentType,
                 attached: false
@@ -273,6 +273,7 @@ class ValetudoRobot {
 
     /**
      * @typedef {object} ModelDetails
+     * @property {boolean} [omitUnknownAttachments] Ignore missing samples instead of reporting a removed attachment
      * @property {Array<import("../entities/state/attributes/AttachmentStateAttribute").AttachmentStateAttributeType>} supportedAttachments
      * @property {Array<import("../entities/state/attributes/DockComponentStateAttribute").DockComponentStateAttributeType>} supportedDockComponents
      */

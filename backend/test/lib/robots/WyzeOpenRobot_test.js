@@ -461,11 +461,12 @@ async function startPair(t, persist = false, armed = true, local = false) {
     const controller = new RuntimeController({
         transport: new RobotAppTransport({socketPath: wyzePath, allowNativeWrites: true}),
         store: new ObservationStore({stockTracking: true, mapsEnabled: true}),
-        allowNativeWrites: true, enableControls: true, stockTracking: true
+        allowNativeWrites: true, enableControls: true, stockTracking: true, requireNative: local
     });
     const robot = new Wyze({controller: controller, config: {get: function(key) {
         return local && key === "robot" ? {implementationSpecificConfig: {openRobot: true}} : false;
-    }}, valetudoEventStore: {}, enableControls: true, allowNativeWrites: true, quietHours: true});
+    }}, valetudoEventStore: new (require("../../../lib/ValetudoEventStore"))({}),
+    enableControls: true, allowNativeWrites: true, quietHours: true});
     owner.robot = robot;
     await robot.startup();
     const status = () => controller.openRobotSnapshot();
@@ -677,12 +678,41 @@ test("native disarmed controls refuse travel while retaining stop and non-motion
     assert.equal(status().idle, true);
 });
 
+test("a local mission continues without Valetudo and reconnects with current state", {
+    skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 20000
+}, async t => {
+    const {robot, controller, basic, until, chassis} = await startPair(t, false, true, true);
+    const attribute = attributeClass => robot.state.getFirstMatchingAttribute({attributeClass: attributeClass});
+    const state = () => attribute("StatusStateAttribute");
+    await basic.start();
+    await until(() => state()?.value === "cleaning" && chassis().poweredToolWrites > 0, "no cleaning");
+    await controller.close();
+    assert.equal(state().error.vendorErrorCode, "OPEN_ROBOT_UNAVAILABLE");
+    assert.equal(attribute("BatteryStateAttribute"), null);
+    assert.equal(attribute("AttachmentStateAttribute"), null);
+    const before = chassis();
+    await delay(800);
+    const after = chassis();
+    assert.ok(after.motionCount > before.motionCount);
+    assert.ok(after.poweredToolWrites > before.poweredToolWrites);
+    await controller.connect();
+    await until(() => state()?.value === "cleaning" && attribute("AttachmentStateAttribute")?.attached, "no current job");
+    await basic.pause();
+    await until(() => state()?.flag === "resumable" && state().value === "paused", "no resumable status");
+    await basic.stop();
+    await until(() => state()?.value === "idle", "no stop after reconnect");
+    assert.deepEqual(chassis().tools, [0, 0, 0]);
+});
+
 test("native drop indications block travel until cleared", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 12000
 }, async t => {
-    const {basic, status, event, until} = await startPair(t);
+    const {basic, status, event, until, robot} = await startPair(t, false, true, true);
     event("drop");
     await until(() => status()?.cliffOrDrop && status().hazardActive, "drop not detected");
+    const fault = robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"});
+    assert.equal(fault.value, "error");
+    assert.equal(fault.error.vendorErrorCode, "OPEN_ROBOT_CLIFF_OR_DROP");
     await assert.rejects(basic.start(), {code: "ERR_RUNTIME_HAZARD"});
     await assert.rejects(basic.home(), {code: "ERR_RUNTIME_HAZARD"});
     await basic.stop();
@@ -779,17 +809,30 @@ test("Wyze wheel feedback distinguishes blocked wheels and lost localization", {
 test("Wyze bin removal blocks commands and reinstating the bin leaves cleaning paused", {
     skip: !bin && "Set OPEN_ROBOT_BIN to the host Rust release directory", timeout: 15000
 }, async t => {
-    const {robot, basic, status, until, event, mode} = await startPair(t);
+    const {robot, basic, status, until, event, mode} = await startPair(t, false, true, true);
+    const Attachments = require("../../../lib/mqtt/status/AttachmentStateMqttHandle");
+    const State = require("../../../lib/mqtt/status/StatusStateMqttHandle");
+    const sink = {post: async () => {}};
+    const options = {robot: robot, parent: {getBaseTopic: () => "robot"},
+        controller: {withHass: () => {}, hassAnchorProvider: {getTopicReference: () => sink, getAnchor: () => sink}}};
+    const properties = [...new Attachments(options).children, ...new State(options).children];
+    const read = name => properties.find(p => p.topicName === name).getHomie();
+    assert.equal(await read("dustbin"), "true");
     assert.equal(status().dustbinInstalled, true);
     await basic.start();
     await until(() => status()?.mission?.kind === "clean", "no active job");
     event("bin-out");
     await until(() => status()?.dustbinInstalled === false && status().mission.paused, "bin removal did not pause");
+    assert.equal(await read("dustbin"), "false");
+    assert.equal(await read("status"), "error");
+    assert.equal(JSON.parse(await read("error")).subsystem, "attachments");
+    assert.equal(await read("error_description"), "Dustbin missing");
     await assert.rejects(basic.start(), {code: "ERR_RUNTIME_DUSTBIN"});
     await assert.rejects(basic.home(), {code: "ERR_RUNTIME_DUSTBIN"});
     await assert.rejects(robot.capabilities.MappingPassCapability.startMapping(), {code: "ERR_RUNTIME_DUSTBIN"});
     event("clear");
     await until(() => status()?.dustbinInstalled === true, "dustbin refit missing");
+    assert.equal(await read("dustbin"), "true");
     assert.equal(status().mission.paused, true);
     await basic.stop();
     await mode(0);
@@ -1122,9 +1165,12 @@ test("native targeted cleaning binds room order, zone passes and cancellation to
     const caps = robot.capabilities;
     const rooms = caps.MapSegmentationCapability;
     const zones = caps.ZoneCleaningCapability;
+    const standard = () => robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"});
     await caps.MappingPassCapability.startMapping();
     await mode(45);
     await until(() => status()?.scans >= 5 && robot.state.map.pixelSize === 2.5, "no map");
+    assert.equal(standard().value, "moving");
+    assert.equal(standard().flag, "mapping");
     await basic.stop();
     await mode(0);
     const [room] = await rooms.getSegments();
@@ -1141,6 +1187,8 @@ test("native targeted cleaning binds room order, zone passes and cancellation to
     await ready();
     await rooms.executeSegmentAction(selected, options);
     await mode(25);
+    assert.equal(standard().value, "cleaning");
+    assert.equal(standard().flag, "segment");
     const first = {current: 1, total: 3, ordered: true, room: Number(selected[0].id)};
     assert.deepEqual(status().targets.job, first);
     await basic.pause();
@@ -1159,6 +1207,7 @@ test("native targeted cleaning binds room order, zone passes and cancellation to
     await zones.start({zones: [zone], iterations: 2});
     await mode(7);
     await until(() => status().mission.cleanedCm2 > 0, "no zone pass");
+    assert.equal(standard().flag, "zone");
     assert.deepEqual(status().targets.job, {current: 1, total: 2, ordered: false, room: null});
     await caps.CombinedVirtualRestrictionsCapability.setVirtualRestrictions({restrictedZones: [zone], virtualWalls: []});
     await ready();
@@ -1252,7 +1301,12 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
         "CombinedVirtualRestrictions", "DoNotDisturb", "GoToLocation", "Locate", "SpeakerTest", "CurrentStatistics", "TotalStatistics", "ConsumableMonitoring", "MapReset"]) {
         assert.ok(capabilities.includes(name + "Capability"), "missing " + name);
     }
-    const first = await untilStatus(s => s.idle && s.backend === "simulated");
+    const first = await untilStatus(s => s.idle && s.backend === "simulated" && s.telemetryFresh);
+    const attr = async name => (await api("robot/state/attributes")).find(a => a.__class === name);
+    assert.equal((await attr("StatusStateAttribute")).value, "idle");
+    const binState = await attr("AttachmentStateAttribute");
+    assert.equal(binState.type, "dustbin");
+    assert.equal(binState.attached, true);
     const spot = "robot/wyze/open-robot/spot";
     await api(spot, {center: [0, 0]}, "POST", 400);
     await api(spot, {}, "POST", 409);
@@ -1279,8 +1333,10 @@ test("production Wyze factory and HTTP routes control a private simulated pair",
     await untilStatus(s => s.settings?.controllerFan === "low" && s.settings.storage === "saved");
     await basic("start");
     await untilStatus(s => s.mission?.kind === "clean" && s.mission.cleanedCm2 > 0);
+    assert.equal((await attr("StatusStateAttribute")).value, "cleaning");
     await basic("pause");
     await untilStatus(s => s.mission?.paused);
+    assert.equal((await attr("StatusStateAttribute")).flag, "resumable");
     await basic("stop");
     const finished = await untilStatus(s => s.idle && s.statistics?.storage === "saved");
     const totals = caps + "TotalStatisticsCapability";

@@ -284,6 +284,14 @@ function decode(payload) {
     });
 }
 
+// Only fields consumed by the standard state and map projections. Ticket
+// rotation, odometry, timers and cleaning progress do not change these.
+function observationKey(r) {
+    return r && JSON.stringify([r.backend, r.telemetryFresh, r.mission?.kind, r.mission?.paused,
+        r.dock?.contact, r.dock?.stage, r.dustbinInstalled, r.cliffOrDrop, r.hazardActive, r.battery?.level,
+        r.recoveryRequired, r.wheelFault, r.routeFault, r.motionFault, r.navigation?.target, !!r.spot?.center]);
+}
+
 function current(session, now) {
     if (session?.phase !== "connected" || !session.openRobot) {
         return null;
@@ -294,4 +302,4 @@ function current(session, now) {
     return {stale: false, ...session.openRobot.report};
 }
 
-module.exports = {validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};
+module.exports = {observationKey: observationKey, validLocate: validLocate, validRequest: validRequest, SELECTOR: SELECTOR, MAX_AGE_MS: MAX_AGE_MS, decode: decode, current: current};

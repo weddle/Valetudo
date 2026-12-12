@@ -56,7 +56,7 @@ class AttachmentStateMqttHandle extends RobotStateNodeMqttHandle {
     /**
      * @private
      * @param {string} attachment
-     * @return {boolean}
+     * @return {boolean|null}
      */
     isAttached(attachment) {
         const attachmentState = this.robot.state.getFirstMatchingAttribute({
@@ -65,7 +65,7 @@ class AttachmentStateMqttHandle extends RobotStateNodeMqttHandle {
         });
 
         if (attachmentState === null) {
-            return false;
+            return this.robot.getModelDetails().omitUnknownAttachments ? null : false;
         }
 
         return attachmentState.attached;

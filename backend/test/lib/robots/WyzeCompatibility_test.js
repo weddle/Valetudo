@@ -8,7 +8,7 @@ const {RuntimeController} = require("../../../lib/robots/wyze/runtime/lib/Runtim
 const {ObservationStore} = require("../../../lib/robots/wyze/runtime/lib/ObservationStore");
 const Wyze = require("../../../lib/robots/wyze/WyzeValetudoRobot");
 
-async function fixture(t) {
+async function fixture(t, requireNative = false) {
     const messages = [];
     const transport = Object.assign(new EventEmitter(), {
         async connect() {},
@@ -19,12 +19,60 @@ async function fixture(t) {
         }
     });
     const controller = new RuntimeController({transport, store: new ObservationStore(),
-        enableControls: true, allowNativeWrites: true, readTimeoutMs: 10});
+        enableControls: true, allowNativeWrites: true, readTimeoutMs: 10, requireNative: requireNative});
     t.after(() => controller.close());
     await controller.connect();
     await delay(60);
     return {controller, messages, transport};
 }
+
+test("configured native controls wait for a fresh report, expire and recover on an unchanged mode", async t => {
+    const {controller, transport, messages} = await fixture(t, true);
+    const {SELECTOR, MAX_AGE_MS} = require("../../../lib/robots/wyze/runtime/lib/OpenRobotStatus");
+    const robot = new Wyze({controller: controller, config: {get: key => key === "robot" ?
+        {implementationSpecificConfig: {openRobot: true}} : false},
+    valetudoEventStore: new (require("../../../lib/ValetudoEventStore"))({}), enableControls: true, allowNativeWrites: true});
+    await robot.startup();
+    t.after(() => robot.shutdown());
+    const report = {
+        version: 1, backend: "simulated", armed: true, telemetryFresh: true, frontFresh: true, frontRangeM: 1,
+        cliffOrDrop: false, bumper: false, motionFault: false, scans: 4, odom: [0, 0, 0],
+        pose: [0, 0, 0], mapExport: "stock", usageStorage: "memory", idle: true, dustbinInstalled: true,
+        usageMinutes: {main_brush: 5, side_brush: 2, filter: 12},
+        mission: {kind: "idle", paused: false, toolSeconds: 0, cleanedCm2: 0, waypointsDone: 0, waypointsTotal: 0}
+    };
+    const send = fields => transport.emit("frame", {selector: SELECTOR, payload: Buffer.from(JSON.stringify({...report, ...fields}))});
+    const state = () => robot.state.getFirstMatchingAttribute({attributeClass: "StatusStateAttribute"});
+    const bin = () => robot.state.getFirstMatchingAttribute({attributeClass: "AttachmentStateAttribute", attributeType: "dustbin"});
+    const unavailable = {code: "ERR_RUNTIME_UNAVAILABLE"};
+    const before = messages.length;
+    await assert.rejects(controller.command("start"), unavailable);
+    await assert.rejects(controller.submit("mappingPass"), unavailable);
+    send({backend: "compatibility"});
+    await assert.rejects(controller.command("home"), unavailable);
+    assert.equal(messages.length, before);
+    await controller.command("stop");
+    assert.equal(messages.at(-1).value, 0);
+    send({});
+    assert.equal(state().value, "idle");
+    assert.equal(bin().attached, true);
+    let emitted = 0;
+    controller.on("observation", () => emitted++);
+    send({scans: 5, pose: [1, 2, 3]});
+    assert.equal(emitted, 0);
+    await delay(MAX_AGE_MS + 60);
+    assert.equal(state().error.vendorErrorCode, "OPEN_ROBOT_UNAVAILABLE");
+    assert.equal(bin(), null);
+    await assert.rejects(controller.command("start"), unavailable);
+    send({});
+    assert.equal(state().value, "idle");
+    send({telemetryFresh: false});
+    assert.equal(state().error.vendorErrorCode, "OPEN_ROBOT_TELEMETRY");
+    assert.equal(bin(), null);
+    send({});
+    await controller.command("start");
+    assert.equal(messages.at(-1).value, 1);
+});
 
 test("stop supersedes pending pause behind a map query, without overlapping writes", async t => {
     const {controller, messages, transport} = await fixture(t);

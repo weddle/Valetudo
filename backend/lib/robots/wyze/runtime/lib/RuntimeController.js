@@ -75,6 +75,7 @@ class RuntimeController extends EventEmitter {
      * @param {import("./ObservationStore").ObservationStore} [options.store]
      * @param {boolean} [options.enableControls]
      * @param {boolean} [options.allowNativeWrites]
+     * @param {boolean} [options.requireNative]
      * @param {number} [options.heartbeatIntervalMs]
      * @param {number} [options.readTimeoutMs]
      * @param {boolean} [options.stockTracking]
@@ -82,7 +83,7 @@ class RuntimeController extends EventEmitter {
      * @param {boolean} [options.allowNativeBookingReconciliation]
      */
     constructor({ transport, store, enableControls = false, allowNativeWrites = false,
-        heartbeatIntervalMs = 60_000, readTimeoutMs = 3000, stockTracking = false,
+        heartbeatIntervalMs = 60_000, readTimeoutMs = 3000, stockTracking = false, requireNative = false,
         allowNativeBookingEdits = false, allowNativeBookingReconciliation = false } = {}) {
         super();
         if (!['connect', 'close', 'sendJson', 'on', 'removeListener'].every(key => typeof transport?.[key] === 'function')) {
@@ -100,6 +101,7 @@ class RuntimeController extends EventEmitter {
         this.#allowNativeWrites = allowNativeWrites === true && enableControls === true;
         this.#readTimeoutMs = readTimeoutMs;
         this.#stockTracking = stockTracking === true;
+        this.#nativeRuntime = requireNative === true;
         this.#transport = transport;
         this.#store = store;
         this.#enableControls = enableControls === true;
@@ -644,7 +646,7 @@ class RuntimeController extends EventEmitter {
 
     #checkMotion(returning) {
         const status = this.openRobotSnapshot();
-        if (this.#nativeRuntime && !status?.telemetryFresh) {
+        if (this.#nativeRuntime && (!status?.telemetryFresh || !['serial', 'simulated'].includes(status.backend))) {
             throw failure('ERR_RUNTIME_UNAVAILABLE', 'Wait for fresh chassis data.');
         }
         if (this.#nativeRuntime && status?.armed !== true) {
@@ -851,19 +853,18 @@ class RuntimeController extends EventEmitter {
                 waiter.observation.resolve(report.floors);
             }
             if (report || s.openRobot) {
-                const previous = s.openRobot?.report?.navigation?.target;
-                const wasSpot = !!s.openRobot?.report?.spot?.center;
-                const next = report?.navigation?.target;
-                s.openRobot = {report, receivedAt: Date.now(), until: performance.now() + OpenRobot.MAX_AGE_MS};
-                clearTimeout(s.targetExpiry);
-                if (next) {
-                    s.targetExpiry = setTimeout(() => {
+                const now = performance.now();
+                const key = OpenRobot.observationKey(report);
+                const changed = key !== s.openRobot?.key || now >= s.openRobot?.until;
+                s.openRobot = {report, key, receivedAt: Date.now(), until: now + OpenRobot.MAX_AGE_MS};
+                clearTimeout(s.reportExpiry);
+                if (report && this.#nativeRuntime) {
+                    s.reportExpiry = setTimeout(() => {
                         if (this.#session === s && s.phase === 'connected') this.emit('observation', this.snapshot());
                     }, OpenRobot.MAX_AGE_MS + 1);
-                    s.targetExpiry.unref();
+                    s.reportExpiry.unref();
                 }
-                if (s.phase === 'connected' && (previous?.[0] !== next?.[0] || previous?.[1] !== next?.[1] ||
-                    wasSpot !== !!report?.spot?.center)) {
+                if (s.phase === 'connected' && changed) {
                     this.emit('observation', this.snapshot());
                 }
             }
@@ -1024,7 +1025,7 @@ class RuntimeController extends EventEmitter {
         clearInterval(s.timer);
         clearInterval(s.positionPoll);
         clearTimeout(s.stockMapExpiry);
-        clearTimeout(s.targetExpiry);
+        clearTimeout(s.reportExpiry);
         clearTimeout(s.positionExpiry);
         s.stockPose = null;
         this.#store.resetSession();
