@@ -66,6 +66,15 @@ test("reject invalid or expired Open Robot reports and isolate connection sessio
         bumper: [true, false], drop: [false, true], cliff: [false, true, false, true],
         ticks: [-2147483648, 2147483647], keysMs: [0, 10, 655350], dockBytes: [0, 1, 255]
     };
+    const metric = {n: 10, p95Us: 1500, maxUs: 4300};
+    const timing = {replaced: 1, scanLock: metric, controlWait: null, controlInterval: null};
+    const live = {backend: "simulated", timing: timing};
+    assert.deepEqual(decode(live).timing, timing);
+    assert.equal(decode({...live, backend: "compatibility"}).timing, undefined);
+    assert.equal(decode({...live, timing: {...timing, replaced: -1}}).timing, undefined);
+    for (const bad of [{n: 0}, {n: 1.2}, {p95Us: -1}, {p95Us: 4301}, {maxUs: 0x100000000}]) {
+        assert.equal(decode({...live, timing: {...timing, scanLock: {...metric, ...bad}}}).timing, undefined);
+    }
     const sample = {backend: "serial", inputs: inputs};
     assert.deepEqual(decode(sample).inputs, inputs);
     assert.ok(Object.isFrozen(decode(sample).inputs.cliff));
@@ -790,6 +799,10 @@ test("a blocked bumper escape reports rear clearance and remains paused after re
     await until(() => status()?.bumper === false && status()?.frontFresh, "no fresh release");
     assert.equal(chassis().motionCount, halted.motionCount);
     assert.equal(status().routeFault, "rearBlocked");
+    const timing = status().timing;
+    for (const metric of [timing.scanLock, timing.controlWait, timing.controlInterval]) {
+        assert.ok(metric.n > 0 && metric.p95Us <= metric.maxUs);
+    }
     await basic.stop();
     await until(() => status()?.idle && !status()?.routeFault, "stop did not clear the fault");
 });

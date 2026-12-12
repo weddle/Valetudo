@@ -197,6 +197,26 @@ function preferences(value, fanLevel) {
     });
 }
 
+function runtimeTiming(value) {
+    const counter = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
+    if (!counter(value?.replaced)) {
+        return null;
+    }
+    const result = {replaced: value.replaced};
+    for (const name of ["scanLock", "controlWait", "controlInterval"]) {
+        const metric = value[name];
+        if (metric === null) {
+            result[name] = null;
+        } else if (counter(metric?.n) && metric.n > 0 && counter(metric.p95Us) &&
+            counter(metric.maxUs) && metric.p95Us <= metric.maxUs) {
+            result[name] = Object.freeze({n: metric.n, p95Us: metric.p95Us, maxUs: metric.maxUs});
+        } else {
+            return null;
+        }
+    }
+    return Object.freeze(result);
+}
+
 function chassisInputs(value) {
     const vector = (a, n, valid) => Array.isArray(a) && a.length === n && a.every(valid);
     const flag = v => typeof v === "boolean";
@@ -253,6 +273,7 @@ function decode(payload) {
     const spot = native && Navigation.decodeSpot(r.spot);
     const targets = native && Targets.decode(r.targets);
     const timer = native && Timer.decode(r.timer);
+    const timing = native && runtimeTiming(r.timing);
     const inputs = native && r.telemetryFresh && chassisInputs(r.inputs);
     const currents = native && r.telemetryFresh && Array.isArray(r.currentsMa) && r.currentsMa.length === 5 &&
         r.currentsMa.every(value => Number.isInteger(value) && value >= 0 && value <= 65535);
@@ -277,6 +298,7 @@ function decode(payload) {
         ...(targets && (!targets.job || (r.idle === false && (job?.kind === "rooms" ||
             (job?.kind === "zones" && !targets.job.ordered)))) ? {targets: targets} : {}),
         ...(timer ? {timer: timer} : {}),
+        ...(timing ? {timing: timing} : {}),
         ...(inputs ? {inputs: inputs} : {}),
         ...(currents ? {currentsMa: Object.freeze(r.currentsMa)} : {}),
         ...(wheelFault ? {wheelFault: r.wheelFault} : {}),

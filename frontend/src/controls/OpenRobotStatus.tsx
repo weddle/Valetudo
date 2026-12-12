@@ -46,6 +46,40 @@ const dockStages = {
     approach: "Approaching contacts", backout: "Backing away", docked: "Docked", failed: "Docking failed"
 };
 
+type DurationMetric = {n: number; p95Us: number; maxUs: number} | null;
+const timingLabels = {
+    scanLock: "Map update lock",
+    controlWait: "Control lock wait",
+    controlInterval: "Control interval"
+};
+type Timing = Record<keyof typeof timingLabels, DurationMetric> & {replaced: number};
+
+const NavigationTiming = ({timing}: {timing: Timing}) => (
+    <Box component="details" sx={{my: 1}}>
+        <Box component="summary" sx={{cursor: "pointer"}}>Navigation timing</Box>
+        <Box component="table" sx={{width: "100%", fontVariantNumeric: "tabular-nums", textAlign: "right",
+            "& th:first-of-type": {textAlign: "left"}}}>
+            <thead>
+                <tr><th>Duration (ms)</th><th>Recent p95</th><th>Peak</th></tr>
+            </thead>
+            <tbody>
+                {(Object.keys(timingLabels) as (keyof typeof timingLabels)[]).map(key => {
+                    const metric = timing[key];
+                    return <tr key={key}>
+                        <th scope="row">{timingLabels[key]}</th>
+                        <td>{metric ? (metric.p95Us / 1000).toFixed(2) : "—"}</td>
+                        <td>{metric ? (metric.maxUs / 1000).toFixed(2) : "—"}</td>
+                    </tr>;
+                })}
+            </tbody>
+        </Box>
+        <Typography variant="caption">
+            95th percentile of up to 128 recent samples. Peaks since startup.
+            {" "}Control times are measured during active jobs. Queued scans replaced · {timing.replaced}
+        </Typography>
+    </Box>
+);
+
 type ChassisInputs = {
     bumper: [boolean, boolean];
     drop: [boolean, boolean];
@@ -86,6 +120,7 @@ type Report = null | {stale: true} | {
     wheelFault?: keyof typeof wheelWarnings;
     wheelAckPending?: boolean;
     routeFault?: keyof typeof routeWarnings;
+    timing?: Timing;
     inputs?: ChassisInputs;
     currentsMa?: [number, number, number, number, number];
     battery?: {volts: number; level: "normal" | "low" | "reserve" | "blocked"};
@@ -313,6 +348,7 @@ const OpenRobotStatus = (): React.ReactElement | null => {
                     Cleaning runs · {data.statistics.count}{data.statistics.storage === "memory" && " this session"}
                 </Typography>}
                 {data.inputs && <ChassisSample sample={data.inputs} />}
+                {data.timing && <NavigationTiming timing={data.timing} />}
                 {data.currentsMa && <Typography variant="body2">
                     Motor current (mA) · Left wheel {data.currentsMa[0]} · Right wheel {data.currentsMa[1]}
                     {" · "}Side brush {data.currentsMa[2]} · Roller {data.currentsMa[3]} · Auxiliary {data.currentsMa[4]}
